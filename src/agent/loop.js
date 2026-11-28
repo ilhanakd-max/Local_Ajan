@@ -475,12 +475,14 @@ export class AgentLoop {
         const claimsFileCreated =
           !hasWrittenFile &&
           (ranMkdir ||
-            (/(?:oluşturuldu|yerleştirildi|kaydedildi|yazıldı|created|saved|wrote)\b/i.test(cleaned) &&
+            (/(?:oluşturuldu|yerleştirildi|kaydedildi|yazıldı|güncellendi|değiştirildi|eklendi|oldu|created|saved|wrote|updated|changed|modified)\b/i.test(
+              cleaned
+            ) &&
               /\.(?:html|css|js|ts|py|json|md|txt)\b/i.test(cleaned)));
         if (claimsFileCreated && emptyWriteNudgeCount < 2) {
           emptyWriteNudgeCount++;
           this.history.addUser(
-            "HATA: Henüz hiçbir dosya yazmadın (`write_file` veya `edit_file` hiç çağrılmadı). Sadece klasör oluşturmak dosyaları yazmaz. Şimdi `write_file` aracını kullanarak bahsettiğin dosyaları gerçekten oluştur!"
+            "HATA: Henüz hiçbir dosya yazmadın veya düzenlemedin (`write_file` / `edit_file` çağrılmadı). Değişiklik yaptığını söylemek dosyayı değiştirmez! Önce `read_file` ile dosyayı oku, ardından `edit_file` (veya `write_file`) aracını `<tool_call>` içinde çağırarak değişikliği gerçekten uygula."
           );
           continue;
         }
