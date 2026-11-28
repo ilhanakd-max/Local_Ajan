@@ -13,6 +13,7 @@ export function getSystemPrompt({
   orchestratorMode = false,
   workerModel = null,
   ponytailMode = false,
+  nothinkMode = false,
 } = {}) {
   const tools = registry.getToolsSchema();
   const toolLines = tools
@@ -24,6 +25,9 @@ export function getSystemPrompt({
 
   const claimMemory = promptLevel !== "minimal" ? formatClaimMemoryForPrompt() : "";
   const ponytailBlock = ponytailMode ? PONYTAIL_DIRECTIVE : "";
+  const nothinkBlock = nothinkMode
+    ? "\n/no_think\nNOTHINK MODE ACTIVE: Do NOT output <think> reasoning blocks. Respond directly and concisely."
+    : "";
   const orchBlock = orchestratorMode
     ? `\nORCHESTRATOR MODE ACTIVE:\nYou are the Brain (planner/coordinator). You MUST delegate file creation, editing, and shell subtasks to Worker model '${workerModel || "local"}' using:\n<tool_call>\n{"name": "delegate_task", "arguments": {"task_description": "...", "context_files": []}}\n</tool_call>\nDo NOT write code/files directly yourself when orchestrator mode is active — delegate to the worker, then review/summarize.\n`
     : "";
@@ -48,6 +52,7 @@ export function getSystemPrompt({
       '{"name": "tool_name", "arguments": {"arg1": "value"}}',
       "</tool_call>",
       ponytailBlock,
+      nothinkBlock,
     ]
       .filter(Boolean)
       .join("\n");

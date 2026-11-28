@@ -123,3 +123,27 @@ test("AgentLoop nudges model when it runs mkdir and claims files were created wi
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("AgentLoop.setNothinkMode toggles /no_think in system prompt", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "locai-nothink-"));
+  try {
+    const agent = new AgentLoop({
+      modelName: "qwen3:1.7b",
+      workdir: tmp,
+      autoConfirm: true,
+      quiet: true,
+    });
+    assert.doesNotMatch(agent.history.messages[0].content, /NOTHINK MODE ACTIVE/);
+
+    agent.setNothinkMode(true);
+    assert.equal(agent.nothinkMode, true);
+    assert.match(agent.history.messages[0].content, /\/no_think/);
+    assert.match(agent.history.messages[0].content, /NOTHINK MODE ACTIVE/);
+
+    agent.setNothinkMode(false);
+    assert.equal(agent.nothinkMode, false);
+    assert.doesNotMatch(agent.history.messages[0].content, /NOTHINK MODE ACTIVE/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

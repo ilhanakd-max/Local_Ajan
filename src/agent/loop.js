@@ -111,6 +111,7 @@ export class AgentLoop {
     config = {},
     workerModel = null,
     ponytailMode = false,
+    nothinkMode = false,
     streamFn = null,
     quiet = false,
   }) {
@@ -122,6 +123,7 @@ export class AgentLoop {
     this.config = config;
     this.workerModel = workerModel;
     this.ponytailMode = ponytailMode;
+    this.nothinkMode = Boolean(nothinkMode);
     this.streamFn = streamFn;
     this.quiet = quiet;
 
@@ -144,6 +146,7 @@ export class AgentLoop {
       orchestratorMode: Boolean(this.workerModel),
       workerModel: this.workerModel,
       ponytailMode: this.ponytailMode,
+      nothinkMode: this.nothinkMode,
     });
   }
 
@@ -172,6 +175,11 @@ export class AgentLoop {
     this.refreshPrompt();
   }
 
+  setNothinkMode(enabled) {
+    this.nothinkMode = Boolean(enabled);
+    this.refreshPrompt();
+  }
+
   async *_streamModel(messages) {
     if (this.streamFn) {
       yield* this.streamFn({
@@ -193,7 +201,11 @@ export class AgentLoop {
       return;
     }
 
-    const thinkOpt = this.profile.supports_think_control ? !this.profile.disable_thinking : null;
+    const thinkOpt = this.nothinkMode
+      ? false
+      : this.profile.supports_think_control
+        ? !this.profile.disable_thinking
+        : null;
     yield* chatStreamOllama({
       model: this.modelName,
       messages,

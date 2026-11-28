@@ -34,6 +34,7 @@ Seçenekler:
   -p, --prompt <metin>   Tek seferlik görev çalıştır ve çık
   -y, --auto-confirm     Dosya yazma/düzenleme ve shell komutlarını otomatik onayla (varsayılan: açık; kapatmak için --no-auto-confirm)
       --ponytail         Minimalist kodlama modu (sıfır aşırı mühendislik)
+      --nothink          Düşünme (<think>) modunu kapat (/no_think)
       --session <ad>     Kayıtlı oturumu yükle
   -v, --version          Sürüm bilgisini göster
   -h, --help             Yardım mesajını göster
@@ -47,6 +48,7 @@ REPL Komutları:
   /load <ad>             Oturumu yükle
   /sessions              Kayıtlı oturumları listele
   /ponytail              Ponytail (minimalist) modunu aç/kapat
+  /nothink               Düşünme (<think>) modunu aç/kapat
   /log [clear]           Çalışma günlüğünü göster (veya temizle)
   /memory <alt-komut>    Semantik bellek (status|index|rebuild|clear|search|enable|disable)
   /semantic <alt-komut>  Semantik arama (status|search <sorgu>)
@@ -181,6 +183,11 @@ async function handleSlashCommand(line, agent, config, pauseReadline) {
   if (cmd === "/ponytail") {
     agent.setPonytailMode(!agent.ponytailMode);
     console.log(ansi.green(`✓ Ponytail modu: ${agent.ponytailMode ? "Açık" : "Kapalı"}`));
+    return "HANDLED";
+  }
+  if (cmd === "/nothink") {
+    agent.setNothinkMode(!agent.nothinkMode);
+    console.log(ansi.green(`✓ Nothink modu: ${agent.nothinkMode ? "Açık (düşünme kapalı)" : "Kapalı"}`));
     return "HANDLED";
   }
   if (cmd === "/log") {
@@ -379,6 +386,7 @@ export async function main(argv = process.argv.slice(2)) {
       prompt: { type: "string", short: "p" },
       "auto-confirm": { type: "boolean", short: "y", default: true },
       ponytail: { type: "boolean", default: false },
+      nothink: { type: "boolean", default: false },
       session: { type: "string" },
       version: { type: "boolean", short: "v", default: false },
       help: { type: "boolean", short: "h", default: false },
@@ -410,6 +418,7 @@ export async function main(argv = process.argv.slice(2)) {
     config,
     workerModel: values.worker || null,
     ponytailMode: values.ponytail,
+    nothinkMode: values.nothink,
   });
 
   if (values.session) {
@@ -448,8 +457,9 @@ export async function main(argv = process.argv.slice(2)) {
 
   while (true) {
     const modeTag = agent.ponytailMode ? ` ${ansi.gray("·")} ${ansi.magenta("ponytail")}` : "";
+    const nothinkTag = agent.nothinkMode ? ` ${ansi.gray("·")} ${ansi.cyan("nothink")}` : "";
     const orchTag = agent.workerModel ? ` ${ansi.gray("·")} ${ansi.yellow(`orch:${agent.workerModel}`)}` : "";
-    const headerLine = `${ansi.accentBlue("┃")} ${ansi.accentBlue("Build")} ${ansi.gray("·")} ${ansi.dim(agent.modelName)}${orchTag}${modeTag}`;
+    const headerLine = `${ansi.accentBlue("┃")} ${ansi.accentBlue("Build")} ${ansi.gray("·")} ${ansi.dim(agent.modelName)}${orchTag}${modeTag}${nothinkTag}`;
     const promptPrefix = `${ansi.accentBlue("┃")} ${ansi.boldGreen("❯")} `;
 
     const resInput = await readPromptInput({
