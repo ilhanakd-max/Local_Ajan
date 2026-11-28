@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getSafePath } from "../safety/sandbox.js";
+import { SemanticMemory } from "../agent/semanticMemory.js";
+import { DOC_PREFIX, NOMIC_EMBED_MODEL, QUERY_PREFIX } from "../llm/embeddingClient.js";
 
 const IGNORE_DIRS = new Set([
   ".git",
@@ -128,6 +130,30 @@ export class SemanticCodeSearchTool {
 
     if (!fs.existsSync(rootStr)) {
       return `Error: Path '${targetPath}' does not exist.`;
+    }
+
+    // Prefer persistent Nomic SQLite index when available for the workspace
+    if (targetPath === "." || targetPath === this.workdir) {
+      try {
+        const mem = new SemanticMemory(this.workdir || rootStr);
+        const status = mem.getStatus();
+        if (status.indexedChunks > 0) {
+          const hits = await mem.search(query, { topK: max_results });
+          mem.close();
+          if (hits.length) {
+            const out = [`Semantic search results (nomic-index) for '${query}':`];
+            for (const h of hits) {
+              const snippet = h.content.split("\n").slice(0, 4).join(" ").trim().slice(0, 140);
+              out.push(`- ${h.file_path}:${h.line_start}-${h.line_end} (score=${h.score.toFixed(2)}) | ${snippet}`);
+            }
+            return out.join("\n");
+          }
+        } else {
+          mem.close();
+        }
+      } catch {
+        // fallback to on-the-fly search
+      }
     }
 
     const chunks = [];

@@ -15,6 +15,7 @@ import {
 } from "./ui/ansi.js";
 import { selectWithArrows } from "./ui/selector.js";
 import { readPromptInput } from "./ui/promptInput.js";
+import { checkOllamaEmbeddingStatus, ensureEmbeddingModel } from "./llm/embeddingClient.js";
 
 const VERSION = "0.4.0-js";
 
@@ -47,6 +48,8 @@ REPL Komutları:
   /sessions              Kayıtlı oturumları listele
   /ponytail              Ponytail (minimalist) modunu aç/kapat
   /log [clear]           Çalışma günlüğünü göster (veya temizle)
+  /memory <alt-komut>    Semantik bellek (status|index|rebuild|clear|search|enable|disable)
+  /semantic <alt-komut>  Semantik arama (status|search <sorgu>)
   /exit                  Çıkış yap
 `);
 }
@@ -63,7 +66,10 @@ function buildModelChoices(config, ollamaModels, currentModel) {
     });
   };
 
-  for (const m of ollamaModels) pushItem(m, "Ollama");
+  for (const m of ollamaModels) {
+    if (/(?:nomic-embed|embed-text|mxbai-embed|bge-)/i.test(m)) continue;
+    pushItem(m, "Ollama");
+  }
   if (config.openrouter_api_key) pushItem("openrouter/free", "OpenRouter");
   if (config.groq_api_key) pushItem("groq/llama-3.3-70b-versatile", "Groq");
   if (config.ninerouter_api_key) pushItem("ninerouter/default", "NineRouter");
@@ -192,6 +198,76 @@ async function handleSlashCommand(line, agent, config, pauseReadline) {
     for (const e of entries) {
       console.log(`  ${ansi.gray(`[${e.ts}]`)} ${ansi.boldYellow(`[${e.kind}]`)} ${e.summary}`);
     }
+    return "HANDLED";
+  }
+  if (cmd === "/memory" || cmd === "/semantic") {
+    const subParts = arg.split(/\s+/).filter(Boolean);
+    const sub = (subParts[0] || "status").toLowerCase();
+    const rest = subParts.slice(1).join(" ").trim();
+    const mem = agent.semanticMemory;
+
+    if (sub === "enable") {
+      mem.enabled = true;
+      console.log(ansi.green("✓ Semantik bellek etkinleştirildi."));
+      return "HANDLED";
+    }
+    if (sub === "disable") {
+      mem.enabled = false;
+      console.log(ansi.yellow("✓ Semantik bellek devre dışı bırakıldı."));
+      return "HANDLED";
+    }
+    if (sub === "clear") {
+      mem.clearAll();
+      console.log(ansi.green("✓ Proje semantik indeksi ve belleği temizlendi."));
+      return "HANDLED";
+    }
+    if (sub === "index" || sub === "rebuild") {
+      const init = await ensureEmbeddingModel({
+        model: mem.model,
+        host: mem.host,
+        autoInstall: config.embedding?.auto_install ?? true,
+        quiet: false,
+      });
+      if (!init.ok) return "HANDLED";
+      const res = await mem.indexWorkspace({ force: sub === "rebuild" });
+      if (res.ok) {
+        console.log(
+          ansi.green(
+            `✓ İndeksleme tamamlandı: ${res.indexed} yeni/güncel, ${res.skipped} değişmedi, ${res.deleted} silindi (${res.chunks} parça).`
+          )
+        );
+      } else {
+        console.log(ansi.yellow(`! İndeksleme durduruldu: ${res.reason}`));
+      }
+      return "HANDLED";
+    }
+    if (sub === "search") {
+      if (!rest) {
+        console.log(ansi.dim(`Kullanım: ${cmd} search <sorgu>`));
+        return "HANDLED";
+      }
+      const hits = await mem.search(rest);
+      if (!hits.length) {
+        console.log(ansi.dim("  (Eşleşen sonuç bulunamadı)"));
+        return "HANDLED";
+      }
+      console.log(ansi.boldCyan(`Semantik Sonuçlar ('${rest}'):`));
+      for (const h of hits) {
+        const snippet = h.content.split("\n").slice(0, 2).join(" ").trim().slice(0, 110);
+        console.log(`  ${ansi.green(h.file_path)}:${h.line_start}-${h.line_end} ${ansi.dim(`(${h.score.toFixed(2)})`)} ${snippet}`);
+      }
+      return "HANDLED";
+    }
+    // status
+    const st = mem.getStatus();
+    const ollamaSt = await checkOllamaEmbeddingStatus({ model: mem.model, host: mem.host });
+    console.log(ansi.boldCyan("Semantik Bellek Durumu:"));
+    console.log(`  Durum:          ${st.enabled ? ansi.green("Etkin") : ansi.yellow("Devre dışı")}`);
+    console.log(`  Embedding Model:${st.model}`);
+    console.log(`  Ollama:         ${ollamaSt.reachable ? (ollamaSt.installed ? ansi.green("Bağlı & Hazır") : ansi.yellow("Bağlı (Model eksik)")) : ansi.red("Ulaşılamıyor")}`);
+    console.log(`  İndekslenen:    ${st.indexedFiles} dosya, ${st.indexedChunks} parça, ${st.memories} proje belleği`);
+    console.log(`  Son İndeks:     ${st.lastIndexedAt || "Henüz yok"}`);
+    console.log(`  Depolama:       ${(st.storageBytes / 1024).toFixed(1)} KB (${st.dbPath})`);
     return "HANDLED";
   }
   if (cmd === "/save") {
@@ -352,6 +428,21 @@ export async function main(argv = process.argv.slice(2)) {
 
   printWelcomeBanner(agent);
 
+  const bgIndexAc = new AbortController();
+  if (config.embedding?.enabled && config.embedding?.auto_index) {
+    (async () => {
+      const init = await ensureEmbeddingModel({
+        model: config.embedding.model,
+        host: config.ollama_host,
+        autoInstall: config.embedding.auto_install,
+        quiet: true,
+      });
+      if (init.ok && !bgIndexAc.signal.aborted) {
+        await agent.semanticMemory.indexWorkspace({ signal: bgIndexAc.signal });
+      }
+    })().catch(() => {});
+  }
+
   const promptHistory = [];
   const pauseReadline = () => {};
 
@@ -382,7 +473,11 @@ export async function main(argv = process.argv.slice(2)) {
 
     if (trimmed.startsWith("/")) {
       const res = await handleSlashCommand(trimmed, agent, config, pauseReadline);
-      if (res === "EXIT") break;
+      if (res === "EXIT") {
+        bgIndexAc.abort();
+        agent.semanticMemory?.close();
+        break;
+      }
       continue;
     }
     try {

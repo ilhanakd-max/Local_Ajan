@@ -18,6 +18,7 @@ import { extractAllToolCalls } from "./parser.js";
 import { getSystemPrompt } from "./prompt.js";
 import { filterThinkingStream, stripThinking } from "./thinking.js";
 import { WorkLog } from "./workLog.js";
+import { SemanticMemory } from "./semanticMemory.js";
 
 const TOOL_MARKER_RE =
   /(<\s*\/?\s*t\s*o\s*o\s*l|<tool_call|<tool_|<\|tool_call_start|<\s*f\s*u\s*n\s*c\s*t\s*i\s*o\s*n|<delegate_task|<write_file|<arg_key|```(?:json)?\s*\{|\{\s*"name"\s*:|\[(?:write_file|read_file|edit_file|list_dir|glob|grep|git_status|git_diff|run_shell|delegate_task|report_finding|semantic_code_search)\()/i;
@@ -134,6 +135,7 @@ export class AgentLoop {
     });
     this.history = new ChatHistory(this._buildPrompt());
     this.workLog = new WorkLog(this.workdir);
+    this.semanticMemory = new SemanticMemory(this.workdir, this.config);
   }
 
   _buildPrompt() {
@@ -234,7 +236,34 @@ export class AgentLoop {
   }
 
   async runTurn(userInput) {
-    const enrichedInput = attachReferencedFiles(userInput, this.workdir, this.quiet);
+    let enrichedInput = attachReferencedFiles(userInput, this.workdir, this.quiet);
+
+    // Compact semantic retrieval for small coding models (only when index exists)
+    if (this.semanticMemory?.enabled && !this.quiet) {
+      try {
+        const st = this.semanticMemory.getStatus();
+        if (st.indexedChunks > 0 || st.memories > 0) {
+          const [codeHits, memHits] = await Promise.all([
+            st.indexedChunks > 0 ? this.semanticMemory.search(userInput, { topK: 3 }) : [],
+            st.memories > 0 ? this.semanticMemory.searchMemories(userInput, 2) : [],
+          ]);
+          const hints = [];
+          for (const m of memHits) {
+            hints.push(`[Memory:${m.kind}] ${m.content.slice(0, 180)}`);
+          }
+          for (const h of codeHits) {
+            const preview = h.content.split("\n").slice(0, 4).join("\n").slice(0, 260);
+            hints.push(`${h.file_path}:${h.line_start}-${h.line_end} (score=${h.score.toFixed(2)})\n${preview}`);
+          }
+          if (hints.length) {
+            enrichedInput += `\n\n<semantic_context>\n${hints.join("\n---\n").slice(0, 1500)}\n</semantic_context>`;
+          }
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+
     this.history.addUser(enrichedInput);
     this.workLog.add("GÖREV", String(userInput || "").slice(0, 160));
     if (this.history.getMessages().length > 40 && !this._historyWarned && !this.quiet) {
@@ -446,6 +475,11 @@ export class AgentLoop {
         finalResponse = cleaned;
         if (finalResponse.trim()) {
           this.workLog.add("YANIT", finalResponse.slice(0, 160));
+          if (hasWrittenFile && this.semanticMemory?.enabled) {
+            this.semanticMemory
+              .addMemory("task", `Goal: ${String(userInput).slice(0, 120)} | Result: ${finalResponse.slice(0, 220)}`, "agent")
+              .catch(() => {});
+          }
         }
         break;
       }

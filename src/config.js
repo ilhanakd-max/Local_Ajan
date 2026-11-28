@@ -92,5 +92,17 @@ export function loadConfig(customPath = null) {
       ? data.require_confirm_for
       : ["write_file", "edit_file", "run_shell"],
     shell_timeout: Number(data.shell_timeout ?? 120),
+    embedding: {
+      enabled: data.embedding_enabled ?? true,
+      provider: data.embedding_provider || "ollama",
+      model: data.embedding_model || "hf.co/nomic-ai/nomic-embed-text-v2-moe-GGUF:Q4_K_M",
+      auto_install: data.embedding_auto_install ?? true,
+      auto_index: data.embedding_auto_index ?? true,
+      background_indexing: data.embedding_background_indexing ?? true,
+      max_chunk_tokens: Number(data.embedding_max_chunk_tokens ?? 450),
+      retrieval_top_k: Number(data.embedding_retrieval_top_k ?? 5),
+      min_similarity: Number(data.embedding_min_similarity ?? 0.25),
+      batch_size: Number(data.embedding_batch_size ?? 8),
+    },
   };
 }
