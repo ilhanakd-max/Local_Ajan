@@ -478,7 +478,7 @@ export class AgentLoop {
             (/(?:oluşturuldu|yerleştirildi|kaydedildi|yazıldı|güncellendi|değiştirildi|eklendi|oldu|created|saved|wrote|updated|changed|modified)\b/i.test(
               cleaned
             ) &&
-              /\.(?:html|css|js|ts|py|json|md|txt)\b/i.test(cleaned)));
+              (/\.(?:html|css|js|ts|py|json|md|txt)\b/i.test(cleaned) || /```[a-zA-Z0-9]*\n/.test(cleaned))));
         if (claimsFileCreated && emptyWriteNudgeCount < 2) {
           emptyWriteNudgeCount++;
           this.history.addUser(
