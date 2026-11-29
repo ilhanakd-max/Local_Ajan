@@ -29,7 +29,7 @@ export function getSystemPrompt({
     ? "\n/no_think\nNOTHINK MODE ACTIVE: Do NOT output <think> reasoning blocks. Respond directly and concisely."
     : "";
   const orchBlock = orchestratorMode
-    ? `\nORCHESTRATOR MODE ACTIVE:\nYou are the Brain (planner/coordinator). You MUST delegate file creation, editing, and shell subtasks to Worker model '${workerModel || "local"}' using:\n<tool_call>\n{"name": "delegate_task", "arguments": {"task_description": "...", "context_files": []}}\n</tool_call>\nDo NOT write code/files directly yourself when orchestrator mode is active — delegate to the worker, then review/summarize.\n`
+    ? `\nORCHESTRATOR MODE ACTIVE:\nYou are the Brain (planner/reviewer). You MUST delegate file creation, editing, and shell subtasks to Worker model '${workerModel || "local"}' using:\n<tool_call>\n{"name": "delegate_task", "arguments": {"task_description": "...", "context_files": []}}\n</tool_call>\nDo NOT write/edit files directly. After delegate_task finishes, ALWAYS verify the result with read_file/list_dir; if anything is missing or broken, call delegate_task again with fix instructions. Only report completion to the user after verifying the work is valid.\n`
     : "";
 
   if (promptLevel === "minimal") {

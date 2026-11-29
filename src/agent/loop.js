@@ -253,7 +253,7 @@ export class AgentLoop {
       const preview = String(out || "").split("\n")[0].slice(0, 100);
       console.log(`  ${ansi.gray("└─")} ${ansi.green("✓")} ${ansi.dim(`İşçi (${this.workerModel}): ${preview}`)}`);
     }
-    return out;
+    return `${out}\n\n[ORCHESTRATOR CHECK: Verify the worker's output using read_file/list_dir. If anything is missing, empty, or broken, call delegate_task again with exact fix instructions. Only confirm completion to the user once verified.]`;
   }
 
   async runTurn(userInput) {
