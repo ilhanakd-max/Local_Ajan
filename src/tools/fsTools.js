@@ -8,13 +8,18 @@ import {
   isProtectedWritePath,
 } from "../safety/guards.js";
 
+const HIDDEN_INTERNAL_DIRS = new Set([".locai", ".lokal_ajan"]);
+
 function formatDirEntries(dirPath, limit = 200) {
-  const entries = fs.readdirSync(dirPath, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  const entries = fs
+    .readdirSync(dirPath, { withFileTypes: true })
+    .filter((e) => !(e.isDirectory() && HIDDEN_INTERNAL_DIRS.has(e.name)))
+    .sort((a, b) => a.name.localeCompare(b.name));
   const lines = entries.slice(0, limit).map((e) => (e.isDirectory() ? `[DIR]  ${e.name}` : `[FILE] ${e.name}`));
   if (entries.length > limit) {
     lines.push(`... (${entries.length - limit} more entries omitted; pass a more specific path)`);
   }
-  return lines.join("\n") || "(empty directory)";
+  return lines.join("\n") || "(empty directory — write new files directly to '.')";
 }
 
 function lineSimilarity(a, b) {
