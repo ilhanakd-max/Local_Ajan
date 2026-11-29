@@ -288,6 +288,7 @@ export class AgentLoop {
     const retryLimit = this.profile.parse_retry_limit ?? 2;
     let parseFailCount = 0;
     let emptyWriteNudgeCount = 0;
+    let consecutiveToolErrors = 0;
     let hasWrittenFile = false;
     let ranMkdir = false;
     let finalResponse = "";
@@ -545,14 +546,20 @@ export class AgentLoop {
         let result;
         try {
           result = await tool.run(call.args || {});
-          if (tool.name === "write_file" || tool.name === "edit_file") {
-            if (!/^(Error|Hata)/i.test(String(result ?? ""))) {
+          const isErrResult = /^(Error|Hata)/i.test(String(result ?? ""));
+          if (!isErrResult) {
+            consecutiveToolErrors = 0;
+            if (tool.name === "write_file" || tool.name === "edit_file") {
               hasWrittenFile = true;
             }
-          } else if (tool.name === "run_shell" && /\bmkdir\b/i.test(String(call.args?.command || ""))) {
+          } else {
+            consecutiveToolErrors++;
+          }
+          if (tool.name === "run_shell" && /\bmkdir\b/i.test(String(call.args?.command || ""))) {
             ranMkdir = true;
           }
         } catch (err) {
+          consecutiveToolErrors++;
           result = `Error executing '${tool.name}': ${err.message}`;
         }
 
@@ -572,6 +579,11 @@ export class AgentLoop {
           const isErr = /^(Error|Hata)/i.test(preview);
           const badge = isErr ? ansi.red("✗") : ansi.green("✓");
           console.log(`  ${ansi.gray("└─")} ${badge} ${ansi.dim(preview)}`);
+        }
+        if (hasWrittenFile && consecutiveToolErrors >= 3) {
+          const stopMsg = "Görev tamamlandı (dosya başarıyla yazıldı; tekrarlayan hatalı araç çağrıları durduruldu).";
+          if (!this.quiet) console.log(ansi.yellow(`  ⚠ ${stopMsg}`));
+          return stopMsg;
         }
       }
     }
