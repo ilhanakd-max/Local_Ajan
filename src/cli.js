@@ -74,7 +74,10 @@ function buildModelChoices(config, ollamaModels, currentModel) {
   }
   if (config.openrouter_api_key) pushItem("openrouter/free", "OpenRouter");
   if (config.groq_api_key) pushItem("groq/llama-3.3-70b-versatile", "Groq");
-  if (config.ninerouter_api_key) pushItem("ninerouter/default", "NineRouter");
+  if (config.ninerouter_api_key) {
+    pushItem("ninerouter/free-model", "NineRouter");
+    pushItem("ninerouter/default", "NineRouter");
+  }
   if (config.nvidia_api_key) pushItem("nvidia/meta/llama-3.3-70b-instruct", "NVIDIA");
   pushItem(currentModel, "Aktif");
 

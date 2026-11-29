@@ -238,7 +238,16 @@ export class AgentLoop {
       streamFn: this.streamFn,
       quiet: true,
     });
-    const ctxNote = context_files.length ? `\nRelevant files: ${context_files.join(", ")}` : "";
+    let filesList = Array.isArray(context_files) ? context_files : [];
+    if (typeof context_files === "string") {
+      try {
+        const parsed = JSON.parse(context_files);
+        filesList = Array.isArray(parsed) ? parsed : [context_files];
+      } catch {
+        filesList = context_files.trim() ? [context_files.trim()] : [];
+      }
+    }
+    const ctxNote = filesList.length ? `\nRelevant files: ${filesList.join(", ")}` : "";
     const out = await worker.runTurn(`${task_description}${ctxNote}`);
     if (!this.quiet) {
       const preview = String(out || "").split("\n")[0].slice(0, 100);
