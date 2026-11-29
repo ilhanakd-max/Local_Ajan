@@ -1,6 +1,6 @@
 import path from "node:path";
 
-const PROTECTED_DIRS = new Set([".git", "node_modules", ".venv", "venv", "__pycache__"]);
+const PROTECTED_DIRS = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", ".locai", ".lokal_ajan"]);
 const MUTATING_TOOLS = new Set(["write_file", "edit_file"]);
 
 export function isProtectedWritePath(targetPath) {
