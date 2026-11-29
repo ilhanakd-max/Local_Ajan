@@ -539,6 +539,14 @@ export class AgentLoop {
           continue;
         }
 
+        if (this.workerModel && ["write_file", "edit_file", "run_shell"].includes(tool.name)) {
+          this.history.addToolResult(
+            tool.name,
+            `Error: Orkestratör modu aktif! '${tool.name}' aracını doğrudan kullanma; bu işi 'delegate_task' ile işçi modele ('${this.workerModel}') devret.`
+          );
+          continue;
+        }
+
         const needsConfirm =
           tool.requiresConfirm &&
           (this.config.require_confirm_for || ["write_file", "edit_file", "run_shell"]).includes(tool.name);
