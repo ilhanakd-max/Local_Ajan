@@ -33,8 +33,12 @@
 - **Sıfır Bağımlılık, Anında Kurulum**: Saf Node.js 22+ ESM mimarisi (`npm link` ile saniyeler içinde `locai` komutu hazır).
 - **OpenCode Tarzı Yapıştırma (Bracketed Paste)**: Çok satırlı veya uzun metinleri terminale yapıştırdığınızda satır sonlarında erken gönderim yapmaz; `[Pasted #1 ~N lines]` pill'i olarak gösterir ve gönderimde tam metne açar.
 - **Sürükle-Bırak Dosya Ekleme**: Terminale bıraktığınız dosya yollarını (`'/yol/Plan.md'`) çalışma dizini sandbox'ı içinde otomatik okuyup bağlama ekler (`.pdf` dosyaları `pdftotext` ile metne çevrilir).
-- **Kalıcı Çalışma Günlüğü (`WorkLog`)**: Küçük modellerin uzun görevlerde veya bağlam kırpılmasında ne yaptığını unutmaması için `.locai/worklog.jsonl` dosyasına her adımı kaydeder ve gerektiğinde bağlama enjekte eder (`/log` ile görüntülenebilir).
-- **Küçük Model Onarım & Kurtarma Katmanı**: Bozuk `<tool_call>` etiketlerini, hatalı JSON'ları, eşanlamlı araç adlarını (`repair.js`), kayıp `</think>` bloklarını ve tekrar döngülerini (`RepetitionLoopGuard`) otomatik düzeltir.
+- **Kalıcı Çalışma Günlüğü (`WorkLog`) & Nomic Semantik Bellek**:
+  - `.locai/worklog.jsonl` ile oturum içi adımları kaydeder (`/log`).
+  - **Nomic Embed Text V2 MoE** (`hf.co/nomic-ai/nomic-embed-text-v2-moe-GGUF:Q4_K_M`) ile ilk açılışta otomatik kurulur, SQLite (`.locai/semantic_memory.db`) üzerinde artımlı indeksleme, hibrit arama ve kalıcı proje belleği sunar (`/memory`, `/semantic`).
+- **Dinamik Ollama `num_ctx` Ölçekleme**: Proje büyüklüğüne ve sohbet yüküne göre bağlam penceresini otomatik `4K → 8K / 16K / 32K` arasında ölçekler.
+- **`Ctrl+P` Orkestratör Modu & `/nothink` Modu**: `Ctrl+P` menüsünden **Başlat / İptal Et** ile 1. Beyin + 2. İşçi model seçebilir; `/nothink` veya `--nothink` ile `<think>` düşünme bloklarını kapatabilirsiniz.
+- **Küçük Model Onarım & Doğrulama Katmanı**: Bozuk `<tool_call>` etiketlerini, hatalı JSON'ları, eşanlamlı araç adlarını (`repair.js`), kayıp `</think>` bloklarını ve araç çağırmadan *"oluşturuldu/değiştirildi"* diyen halüsinasyonları otomatik yakalayıp düzeltir.
 - **Otomatik Onay & Akıcı REPL**: Araç çağrıları varsayılan olarak otomatik onaylanır (`--no-auto-confirm` ile kapatılabilir), görev tamamlandığında yeni komut bekler ve `/exit` ile temiz şekilde kapanır.
 - **Hibrit Sağlayıcı Desteği (`Ctrl+P`)**: Yerel **Ollama** modelleri (Qwen3, Gemma 4, LFM3, DeepSeek) ile **OpenRouter**, **Groq**, **NVIDIA NIM** ve **NineRouter** arasında anında geçiş.
 
@@ -68,6 +72,8 @@ locai
 | `Ctrl+P` | Ok tuşlarıyla interaktif model seçici |
 | `/model [ad]` | Model listesi veya doğrudan model değiştirme |
 | `/log` / `/log clear` | Küçük model çalışma günlüğünü görüntüle / temizle |
+| `/memory` / `/semantic` | Nomic semantik bellek durumu, indeksleme (`index`/`rebuild`) ve arama (`search`) |
+| `/nothink` | Düşünme (`<think>`) modunu aç/kapat (`--nothink` ile başlatılabilir) |
 | `/ponytail` | Minimalist kodlama modunu aç/kapat |
 | `/save <ad>` / `/load <ad>` | Oturum kaydet / yükle (`/sessions` ile listele) |
 | `/clear` / `/history` | Sohbet geçmişini temizle / durumu gör |
@@ -102,9 +108,11 @@ locai
 ### 🧩 Key Capabilities
 - **OpenCode-Style Bracketed Paste**: Multi-line pastes collapse into `[Pasted #N ~M lines]` pills and expand cleanly on submit.
 - **Auto-Attached Local Files**: Drag-and-drop file paths into the terminal (`'/path/to/Plan.md'`) to auto-attach contents (including `.pdf` via `pdftotext`).
-- **Persistent `WorkLog` (`.locai/worklog.jsonl`)**: Automatically injected when context pruning occurs or multi-step tasks grow, so small models never lose track of completed steps.
-- **Tool-Call Repair & Guards**: Handles malformed XML/JSON tool tags, tool/arg aliases (`src/agent/repair.js`), closest-line hints on failed `edit_file`, `keepTail` shell output truncation, and `RepetitionLoopGuard`.
-- **Tests**: Run `npm test` (28 unit tests via Node's built-in `node --test` runner).
+- **Persistent `WorkLog` & Nomic Semantic Memory**: `.locai/worklog.jsonl` + **Nomic Embed Text V2 MoE** (`hf.co/nomic-ai/nomic-embed-text-v2-moe-GGUF:Q4_K_M`) with SQLite incremental indexing (`.locai/semantic_memory.db`), hybrid retrieval, and `/memory` / `/semantic` commands.
+- **Dynamic Ollama `num_ctx` Auto-Scaling**: Automatically scales context (`4K → 8K / 16K / 32K`) based on workspace size and prompt load.
+- **Interactive Orchestrator (`Ctrl+P`) & `/nothink` Mode**: Start/Cancel Brain + Worker 2-step selection from `Ctrl+P`, and toggle `<think>` suppression with `/nothink` or `--nothink`.
+- **Tool-Call Repair & Guards**: Handles malformed XML/JSON tool tags, tool/arg aliases (`src/agent/repair.js`), closest-line hints on failed `edit_file`, `keepTail` shell output truncation, hallucinated write/edit nudges, and `RepetitionLoopGuard`.
+- **Tests**: Run `npm test` (39 unit tests via Node's built-in `node --test` runner).
 
 ---
 
