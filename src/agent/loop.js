@@ -482,7 +482,7 @@ export class AgentLoop {
         if (claimsFileCreated && emptyWriteNudgeCount < 2) {
           emptyWriteNudgeCount++;
           this.history.addUser(
-            "HATA: Henüz hiçbir dosya yazmadın veya düzenlemedin (`write_file` / `edit_file` çağrılmadı). Değişiklik yaptığını söylemek dosyayı değiştirmez! Önce `read_file` ile dosyayı oku, ardından `edit_file` (veya `write_file`) aracını `<tool_call>` içinde çağırarak değişikliği gerçekten uygula."
+            'HATA: Henüz hiçbir dosya yazmadın (`write_file` / `edit_file` çağrılmadı). `grep` veya `list_dir` çağırma — doğrudan `write_file` (yeni dosya için) veya `edit_file` (mevcut dosya için) aracını `<tool_call>` içinde çağır: <tool_call>{"name":"write_file","arguments":{"path":"...","content":"..."}}</tool_call>'
           );
           continue;
         }
