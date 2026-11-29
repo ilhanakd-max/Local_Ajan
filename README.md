@@ -12,7 +12,7 @@
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-blue.svg)](package.json)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-🌐 **Official Website:** [locai-cli.netlify.app](https://locai-cli.netlify.app/)
+🌐 **Official Website:** [ilhanakd-max.github.io/Local_Ajan](https://ilhanakd-max.github.io/Local_Ajan/)
 
 ![LocAi Node.js CLI Preview](assets/nodejs_cli_preview.png)
 
