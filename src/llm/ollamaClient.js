@@ -44,6 +44,8 @@ export async function* chatStreamOllama({
   let res;
   let lastErr;
   for (let attempt = 0; attempt < 3; attempt++) {
+    const ac = new AbortController();
+    const connectTimer = setTimeout(() => ac.abort(new Error("Ollama connection timeout")), 180000);
     try {
       res = await fetch(url, {
         method: "POST",
@@ -52,11 +54,13 @@ export async function* chatStreamOllama({
           Connection: "close",
         },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(180000),
+        signal: ac.signal,
       });
+      clearTimeout(connectTimer);
       lastErr = null;
       break;
     } catch (err) {
+      clearTimeout(connectTimer);
       lastErr = err;
       if (attempt < 2) {
         await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
