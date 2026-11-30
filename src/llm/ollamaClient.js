@@ -52,6 +52,7 @@ export async function* chatStreamOllama({
           Connection: "close",
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(180000),
       });
       lastErr = null;
       break;
