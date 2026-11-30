@@ -235,6 +235,7 @@ export class AgentLoop {
       maxSteps: 12,
       config: this.config,
       ponytailMode: this.ponytailMode,
+      nothinkMode: this.nothinkMode,
       streamFn: this.streamFn,
       quiet: true,
     });
@@ -248,7 +249,20 @@ export class AgentLoop {
       }
     }
     const ctxNote = filesList.length ? `\nRelevant files: ${filesList.join(", ")}` : "";
-    const out = await worker.runTurn(`${task_description}${ctxNote}`);
+    let timer = null;
+    if (!this.quiet) {
+      let elapsed = 0;
+      timer = setInterval(() => {
+        elapsed += 5;
+        process.stdout.write(ansi.dim(`  ⏳ İşçi (${this.workerModel}) çalışıyor... (${elapsed}s)\n`));
+      }, 5000);
+    }
+    let out;
+    try {
+      out = await worker.runTurn(`${task_description}${ctxNote}`);
+    } finally {
+      if (timer) clearInterval(timer);
+    }
     if (!this.quiet) {
       const preview = String(out || "").split("\n")[0].slice(0, 100);
       console.log(`  ${ansi.gray("└─")} ${ansi.green("✓")} ${ansi.dim(`İşçi (${this.workerModel}): ${preview}`)}`);
