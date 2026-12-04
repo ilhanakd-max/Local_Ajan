@@ -216,6 +216,7 @@ export class AgentLoop {
       : this.profile.supports_think_control
         ? !this.profile.disable_thinking
         : null;
+    const cfgTimeoutSec = Number(this.config?.ollama_timeout);
     yield* chatStreamOllama({
       model: this.modelName,
       messages,
@@ -227,6 +228,7 @@ export class AgentLoop {
       topK: this.profile.top_k || 0,
       topP: this.profile.top_p || 0,
       think: thinkOpt,
+      timeoutMs: cfgTimeoutSec > 0 ? cfgTimeoutSec * 1000 : 0,
     });
   }
 
@@ -362,69 +364,97 @@ export class AgentLoop {
         process.stdout.write(`\n${ansi.boldCyan("◆ LocAi")} ${ansi.gray("·")} ${ansi.dim(this.modelName)}\n`);
       }
 
-      for await (const chunk of filterThinkingStream(this._streamModel(prepared))) {
-        rawOutput += chunk;
-        tokenCount++;
-
-        if (tokenCount % 25 === 0 && detectTextRepetition(rawOutput)) {
-          repetitionAborted = true;
-          break;
-        }
-
-        if (this.quiet) continue;
-
-        const marker = TOOL_MARKER_RE.exec(rawOutput);
-        if (marker) {
-          const cutIndex = marker.index;
-          if (printedLen < cutIndex) {
-            const pending = rawOutput.slice(printedLen, cutIndex);
-            if (pending) {
-              if (spinnerActive) {
-                if (isTTY) process.stdout.write("\r\x1b[K");
-                else process.stdout.write("\n");
-                spinnerActive = false;
-              }
-              process.stdout.write(pending);
-              printedLen = cutIndex;
-            }
-          }
-          if (!inToolMode) {
-            inToolMode = true;
-            if (printedLen > 0 && !rawOutput.slice(0, printedLen).endsWith("\n")) {
-              process.stdout.write("\n");
-            }
-          }
-          const sp = spinnerChars[tokenCount % spinnerChars.length];
+      // Ollama ilk baytı gönderene kadar (model yükleme + büyük istem işleme) sessiz kalır;
+      // kullanıcıya takılmış gibi görünmemesi için geçen süreyi bildir.
+      const waitStartedAt = Date.now();
+      let waitNotice = null;
+      if (!this.quiet) {
+        waitNotice = setInterval(() => {
+          const secs = Math.round((Date.now() - waitStartedAt) / 1000);
+          const msg = `⏳ yanıt bekleniyor (${secs} sn · bağlam ${this.activeNumCtx} token)`;
           if (isTTY) {
-            process.stdout.write(`\r\x1b[K  ${sp} ${ansi.boldCyan(`⚡ Kod / Araç çağrısı üretiliyor (${tokenCount} parça)...`)}`);
+            process.stdout.write(`\r\x1b[K  ${ansi.dim(msg)}`);
             spinnerActive = true;
-          } else if (!spinnerActive || tokenCount % 30 === 0) {
-            console.log(`  ${sp} ${ansi.boldCyan(`⚡ Kod / Araç çağrısı üretiliyor (${tokenCount} parça)...`)}`);
-            spinnerActive = true;
+          } else {
+            console.log(`  ${ansi.dim(msg)}`);
           }
-        } else {
-          const tail = rawOutput.slice(printedLen);
-          const partial = PARTIAL_TAG_RE.exec(tail);
-          if (partial && tail.length - partial.index < 35) {
-            const safeLen = printedLen + partial.index;
-            if (safeLen > printedLen) {
+        }, 10000);
+      }
+
+      try {
+        for await (const chunk of filterThinkingStream(this._streamModel(prepared))) {
+          if (waitNotice) {
+            clearInterval(waitNotice);
+            waitNotice = null;
+          }
+          rawOutput += chunk;
+          tokenCount++;
+
+          if (tokenCount % 25 === 0 && detectTextRepetition(rawOutput)) {
+            repetitionAborted = true;
+            break;
+          }
+
+          if (this.quiet) continue;
+
+          const marker = TOOL_MARKER_RE.exec(rawOutput);
+          if (marker) {
+            const cutIndex = marker.index;
+            if (printedLen < cutIndex) {
+              const pending = rawOutput.slice(printedLen, cutIndex);
+              if (pending) {
+                if (spinnerActive) {
+                  if (isTTY) process.stdout.write("\r\x1b[K");
+                  else process.stdout.write("\n");
+                  spinnerActive = false;
+                }
+                process.stdout.write(pending);
+                printedLen = cutIndex;
+              }
+            }
+            if (!inToolMode) {
+              inToolMode = true;
+              if (printedLen > 0 && !rawOutput.slice(0, printedLen).endsWith("\n")) {
+                process.stdout.write("\n");
+              }
+            }
+            const sp = spinnerChars[tokenCount % spinnerChars.length];
+            if (isTTY) {
+              process.stdout.write(`\r\x1b[K  ${sp} ${ansi.boldCyan(`⚡ Kod / Araç çağrısı üretiliyor (${tokenCount} parça)...`)}`);
+              spinnerActive = true;
+            } else if (!spinnerActive || tokenCount % 30 === 0) {
+              console.log(`  ${sp} ${ansi.boldCyan(`⚡ Kod / Araç çağrısı üretiliyor (${tokenCount} parça)...`)}`);
+              spinnerActive = true;
+            }
+          } else {
+            const tail = rawOutput.slice(printedLen);
+            const partial = PARTIAL_TAG_RE.exec(tail);
+            if (partial && tail.length - partial.index < 35) {
+              const safeLen = printedLen + partial.index;
+              if (safeLen > printedLen) {
+                if (spinnerActive) {
+                  if (isTTY) process.stdout.write("\r\x1b[K");
+                  else process.stdout.write("\n");
+                  spinnerActive = false;
+                }
+                process.stdout.write(rawOutput.slice(printedLen, safeLen));
+                printedLen = safeLen;
+              }
+            } else if (tail) {
               if (spinnerActive) {
                 if (isTTY) process.stdout.write("\r\x1b[K");
                 else process.stdout.write("\n");
                 spinnerActive = false;
               }
-              process.stdout.write(rawOutput.slice(printedLen, safeLen));
-              printedLen = safeLen;
+              process.stdout.write(tail);
+              printedLen = rawOutput.length;
             }
-          } else if (tail) {
-            if (spinnerActive) {
-              if (isTTY) process.stdout.write("\r\x1b[K");
-              else process.stdout.write("\n");
-              spinnerActive = false;
-            }
-            process.stdout.write(tail);
-            printedLen = rawOutput.length;
           }
+        }
+      } finally {
+        if (waitNotice) {
+          clearInterval(waitNotice);
+          waitNotice = null;
         }
       }
 

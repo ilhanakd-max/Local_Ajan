@@ -100,6 +100,20 @@ locai
 
 ---
 
+## ⏱️ Zaman Aşımları / Timeouts
+
+Büyük PDF/Excel dosyaları veya CPU'da model yükleme, Ollama'nın ilk yanıtını geciktirebilir. Varsayılan ilk-yanıt süresi **10 dakikadır** ve iki şekilde artırılabilir:
+
+```bash
+# Ortam değişkeni (milisaniye)
+LOCAI_OLLAMA_TIMEOUT_MS=1800000 locai
+
+# veya ~/.config/lokal-ajan/config.toml (saniye)
+echo 'ollama_timeout = 1800' >> ~/.config/lokal-ajan/config.toml
+```
+
+---
+
 ## 💬 Etkileşimli REPL Komutları & Kısayollar
 
 - **`Ctrl+P`**: Etkileşimli ok tuşlu model seçiciyi açar
