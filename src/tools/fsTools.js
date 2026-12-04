@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { getSafePath } from "../safety/sandbox.js";
+import { extractDocumentText, isSpreadsheetPath } from "./documentText.js";
 import {
   checkShellDeleteBypass,
   clearShellDeletesForPath,
@@ -57,7 +57,8 @@ function editNotFoundMessage(targetPath, content, oldStr) {
 export class ReadFileTool {
   constructor(workdir = null) {
     this.name = "read_file";
-    this.description = "Reads the contents of a file";
+    this.description =
+      "Reads the contents of a file (text files, PDF via pdftotext, Excel/Calc .xlsx/.xls/.ods via LibreOffice)";
     this.requiresConfirm = false;
     this.workdir = workdir;
     this.parameters = {
@@ -91,15 +92,13 @@ export class ReadFileTool {
         return `Note: '${targetPath}' is a directory, not a file. Use 'list_dir' next time.\nDirectory contents:\n${listing}`;
       }
 
+      const ext = path.extname(safePath).toLowerCase();
       let content;
-      if (path.extname(safePath).toLowerCase() === ".pdf") {
+      if (ext === ".pdf" || isSpreadsheetPath(safePath)) {
         try {
-          content = execFileSync("pdftotext", ["-layout", safePath, "-"], {
-            encoding: "utf8",
-            maxBuffer: 5 * 1024 * 1024,
-          });
-        } catch (pdfErr) {
-          return `Error reading PDF '${targetPath}': ${pdfErr.message}. Install 'poppler-utils' (pdftotext) to read PDFs.`;
+          content = extractDocumentText(safePath);
+        } catch (docErr) {
+          return `Error reading '${targetPath}': ${docErr.message}`;
         }
       } else {
         content = fs.readFileSync(safePath, "utf8");

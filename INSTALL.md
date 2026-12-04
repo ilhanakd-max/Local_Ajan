@@ -15,6 +15,10 @@
    - Ubuntu/Debian: `sudo apt install poppler-utils`
    - macOS: `brew install poppler`
    - Windows: `winget install oschwartz10612.Poppler`
+4. *(İsteğe bağlı)* **LibreOffice** (`soffice`): `read_file` aracının `.xlsx`, `.xls` ve `.ods` tablolarını okuyabilmesi için:
+   - Ubuntu/Debian: `sudo apt install libreoffice-calc`
+   - macOS: `brew install --cask libreoffice`
+   - Windows: `winget install TheDocumentFoundation.LibreOffice`
 
 ---
 

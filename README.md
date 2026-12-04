@@ -32,7 +32,7 @@
 
 - **Sıfır Bağımlılık, Anında Kurulum**: Saf Node.js 22+ ESM mimarisi (`npm link` ile saniyeler içinde `locai` komutu hazır).
 - **OpenCode Tarzı Yapıştırma (Bracketed Paste)**: Çok satırlı veya uzun metinleri terminale yapıştırdığınızda satır sonlarında erken gönderim yapmaz; `[Pasted #1 ~N lines]` pill'i olarak gösterir ve gönderimde tam metne açar.
-- **Sürükle-Bırak Dosya Ekleme**: Terminale bıraktığınız dosya yollarını (`'/yol/Plan.md'`) çalışma dizini sandbox'ı içinde otomatik okuyup bağlama ekler (`.pdf` dosyaları `pdftotext` ile metne çevrilir).
+- **Sürükle-Bırak Dosya Ekleme**: Terminale bıraktığınız dosya yollarını (`'/yol/Plan.md'`) çalışma dizini sandbox'ı içinde otomatik okuyup bağlama ekler (`.pdf` dosyaları `pdftotext` ile, `.xlsx/.xls/.ods` dosyaları LibreOffice ile metne çevrilir).
 - **Kalıcı Çalışma Günlüğü (`WorkLog`) & Nomic Semantik Bellek**:
   - `.locai/worklog.jsonl` ile oturum içi adımları kaydeder (`/log`).
   - **Nomic Embed Text V2 MoE** (`hf.co/nomic-ai/nomic-embed-text-v2-moe-GGUF:Q4_K_M`) ile ilk açılışta otomatik kurulur, SQLite (`.locai/semantic_memory.db`) üzerinde artımlı indeksleme, hibrit arama ve kalıcı proje belleği sunar (`/memory`, `/semantic`).
@@ -82,7 +82,7 @@ locai
 
 ### 🛠️ Yerleşik Araçlar (Sandbox Korumalı)
 
-- **Dosya Sistemi**: `read_file` (PDF destekli), `write_file`, `edit_file` (eşleşmeyen `old_str` için en yakın satır ipuçlu), `list_dir`, `glob`, `grep`
+- **Dosya Sistemi**: `read_file` (PDF ve Excel/Calc destekli), `write_file`, `edit_file` (eşleşmeyen `old_str` için en yakın satır ipuçlu), `list_dir`, `glob`, `grep`
 - **Semantik Arama & Git**: `semantic_code_search`, `git_status`, `git_diff`
 - **Kabuk & Doğrulama**: `run_shell` (`keepTail` hata koruma + tehlikeli komut engelleme), `report_finding`
 
@@ -107,7 +107,7 @@ locai
 
 ### 🧩 Key Capabilities
 - **OpenCode-Style Bracketed Paste**: Multi-line pastes collapse into `[Pasted #N ~M lines]` pills and expand cleanly on submit.
-- **Auto-Attached Local Files**: Drag-and-drop file paths into the terminal (`'/path/to/Plan.md'`) to auto-attach contents (including `.pdf` via `pdftotext`).
+- **Auto-Attached Local Files**: Drag-and-drop file paths into the terminal (`'/path/to/Plan.md'`) to auto-attach contents (including `.pdf` via `pdftotext` and `.xlsx/.xls/.ods` via LibreOffice).
 - **Persistent `WorkLog` & Nomic Semantic Memory**: `.locai/worklog.jsonl` + **Nomic Embed Text V2 MoE** (`hf.co/nomic-ai/nomic-embed-text-v2-moe-GGUF:Q4_K_M`) with SQLite incremental indexing (`.locai/semantic_memory.db`), hybrid retrieval, and `/memory` / `/semantic` commands.
 - **Dynamic Ollama `num_ctx` Auto-Scaling**: Automatically scales context (`4K → 8K / 16K / 32K`) based on workspace size and prompt load.
 - **Interactive Orchestrator (`Ctrl+P`) & `/nothink` Mode**: Start/Cancel Brain + Worker 2-step selection from `Ctrl+P`, and toggle `<think>` suppression with `/nothink` or `--nothink`.

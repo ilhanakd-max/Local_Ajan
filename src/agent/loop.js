@@ -11,6 +11,7 @@ import { registry } from "../tools/index.js";
 import { confirmAction } from "../safety/confirm.js";
 import { RepetitionLoopGuard, detectTextRepetition } from "../safety/guards.js";
 import { getSafePath } from "../safety/sandbox.js";
+import { extractDocumentText, isDocumentPath } from "../tools/documentText.js";
 import { ansi } from "../ui/ansi.js";
 import { ChatHistory } from "./history.js";
 import { prepareContext, truncateToolOutput } from "./context.js";
@@ -63,11 +64,20 @@ function attachReferencedFiles(userInput, workdir, quiet = false) {
       if (seenFiles.has(safe) || !fs.existsSync(safe)) continue;
       const stat = fs.statSync(safe);
       if (!stat.isFile()) continue;
-      const buf = fs.readFileSync(safe);
-      if (buf.includes(0)) continue; // skip binary files
+      let text;
+      if (isDocumentPath(safe)) {
+        try {
+          text = extractDocumentText(safe);
+        } catch {
+          continue; // okunamayan belgeyi sessizce atla
+        }
+      } else {
+        const buf = fs.readFileSync(safe);
+        if (buf.includes(0)) continue; // skip binary files
+        text = buf.toString("utf8");
+      }
       seenFiles.add(safe);
       const rel = path.relative(workdir, safe) || path.basename(safe);
-      const text = buf.toString("utf8");
       const maxChars = 12000;
       const body = text.length > maxChars
         ? `${text.slice(0, maxChars)}\n... [kısaltıldı: toplam ${text.length} karakter]`

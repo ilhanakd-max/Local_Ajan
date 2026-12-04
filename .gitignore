@@ -9,3 +9,6 @@ graphify-out/
 .locai/
 .tmp_scratch/
 *_backup*/
+
+# Yerel araç durumu (Serena MCP)
+.serena/
