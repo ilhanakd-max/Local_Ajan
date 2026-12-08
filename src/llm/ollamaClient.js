@@ -1,3 +1,7 @@
+import http from "node:http";
+import https from "node:https";
+import { Readable } from "node:stream";
+
 export async function listOllamaModels(host = "http://localhost:11434") {
   try {
     const res = await fetch(`${host.replace(/\/$/, "")}/api/tags`, {
@@ -66,29 +70,53 @@ export async function* chatStreamOllama({
     );
   };
   const fetchWithTimeout = async () => {
-    const ac = new AbortController();
-    let timerFired = false;
-    const timer = setTimeout(() => {
-      timerFired = true;
-      ac.abort(new Error("Ollama connection timeout"));
-    }, effectiveTimeoutMs);
-    try {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Connection: "close",
+    const u = new URL(url);
+    const transport = u.protocol === "https:" ? https : http;
+    const bodyStr = JSON.stringify(payload);
+    return await new Promise((resolve, reject) => {
+      let timerFired = false;
+      const req = transport.request(
+        u,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": Buffer.byteLength(bodyStr),
+            Connection: "close",
+          },
+          timeout: 0,
         },
-        body: JSON.stringify(payload),
-        signal: ac.signal,
+        (incoming) => {
+          clearTimeout(timer);
+          const status = incoming.statusCode || 0;
+          const statusText = incoming.statusMessage || "";
+          const webStream = Readable.toWeb(incoming);
+          const response = {
+            ok: status >= 200 && status < 300,
+            status,
+            statusText,
+            body: webStream,
+            text: async () => {
+              const chunks = [];
+              for await (const ch of incoming) chunks.push(ch);
+              return Buffer.concat(chunks).toString("utf8");
+            },
+          };
+          resolve({ response, timedOut: false });
+        }
+      );
+      const timer = setTimeout(() => {
+        timerFired = true;
+        req.destroy(new Error("Ollama connection timeout"));
+      }, effectiveTimeoutMs);
+      req.on("error", (err) => {
+        clearTimeout(timer);
+        if (timerFired) resolve({ response: null, err, timedOut: true });
+        else reject(err);
       });
-      return { response, timedOut: false };
-    } catch (err) {
-      if (timerFired) return { response: null, err, timedOut: true };
-      throw err;
-    } finally {
-      clearTimeout(timer);
-    }
+      req.write(bodyStr);
+      req.end();
+    });
   };
 
   let res;
