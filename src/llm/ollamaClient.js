@@ -22,6 +22,8 @@ export async function* chatStreamOllama({
   topK = 0,
   topP = 0,
   think = null,
+  format = null,
+  keepAlive = null,
   timeoutMs = 0,
 }) {
   const payload = {
@@ -40,6 +42,9 @@ export async function* chatStreamOllama({
   if (think !== null) {
     payload.think = think;
   }
+  // JSON şeması: çıktıyı dilbilgisiyle kısıtlar (bozuk araç çağrısı kurtarma için).
+  if (format) payload.format = format;
+  if (keepAlive) payload.keep_alive = keepAlive;
 
   const url = `${host.replace(/\/$/, "")}/api/chat`;
   // CPU'da büyük istemler (PDF/Excel içeriği) ve model yükleme ilk bayttan önce
@@ -50,19 +55,25 @@ export async function* chatStreamOllama({
       : Number(process.env.LOCAI_OLLAMA_TIMEOUT_MS) > 0
         ? Number(process.env.LOCAI_OLLAMA_TIMEOUT_MS)
         : 600000;
-  let res;
-  let lastErr;
-  let timedOut = false;
   const startedAt = Date.now();
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const timeoutError = () => {
+    const secs = Math.round((Date.now() - startedAt) / 1000);
+    return new Error(
+      `Ollama ${secs} sn içinde yanıt vermedi (${url}). Model yükleniyor ya da büyük istem (${Math.round(
+        JSON.stringify(messages).length / 3.5
+      )}~ token) CPU'da işleniyor olabilir. Süreyi artırmak için: LOCAI_OLLAMA_TIMEOUT_MS=1800000 ` +
+        "veya config.toml içine ollama_timeout = 1800 (saniye) yazın. Daha küçük bir bağlam için daha küçük dosyalar/bölümler okuyun (read_file start_line/end_line)."
+    );
+  };
+  const fetchWithTimeout = async () => {
     const ac = new AbortController();
     let timerFired = false;
-    const connectTimer = setTimeout(() => {
+    const timer = setTimeout(() => {
       timerFired = true;
       ac.abort(new Error("Ollama connection timeout"));
     }, effectiveTimeoutMs);
     try {
-      res = await fetch(url, {
+      const response = await fetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -71,39 +82,58 @@ export async function* chatStreamOllama({
         body: JSON.stringify(payload),
         signal: ac.signal,
       });
-      clearTimeout(connectTimer);
-      lastErr = null;
-      break;
+      return { response, timedOut: false };
     } catch (err) {
-      clearTimeout(connectTimer);
-      lastErr = err;
-      // Zaman aşımında tekrar denemek sadece beklemeyi ikiye katlar.
-      if (timerFired) {
+      if (timerFired) return { response: null, err, timedOut: true };
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let res;
+  let lastErr;
+  let timedOut = false;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const out = await fetchWithTimeout();
+      if (out.timedOut) {
+        lastErr = out.err;
         timedOut = true;
         break;
       }
+      res = out.response;
+      lastErr = null;
+      break;
+    } catch (err) {
+      lastErr = err;
+      // Zaman aşımında tekrar denemek sadece beklemeyi ikiye katlar.
       if (attempt < 2) {
         await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
       }
     }
   }
   if (lastErr) {
-    if (timedOut) {
-      const secs = Math.round((Date.now() - startedAt) / 1000);
-      throw new Error(
-        `Ollama ${secs} sn içinde yanıt vermedi (${url}). Model yükleniyor ya da büyük istem (${Math.round(
-          JSON.stringify(messages).length / 3.5
-        )}~ token) CPU'da işleniyor olabilir. Süreyi artırmak için: LOCAI_OLLAMA_TIMEOUT_MS=1800000 ` +
-          "veya config.toml içine ollama_timeout = 1800 (saniye) yazın. Daha küçük bir bağlam için daha küçük dosyalar/bölümler okuyun (read_file start_line/end_line)."
-      );
-    }
+    if (timedOut) throw timeoutError();
     const detail = lastErr?.cause?.code || lastErr?.cause?.message || lastErr?.message || String(lastErr);
     throw new Error(`Ollama bağlantı hatası (${url}): ${detail}`);
   }
 
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`Ollama API hatası (${res.status}): ${text || res.statusText}`);
+    // Model "think" alanını desteklemiyorsa (400) alanı çıkarıp bir kez daha dene.
+    if (res.status === 400 && "think" in payload && /think/i.test(text)) {
+      delete payload.think;
+      const retry = await fetchWithTimeout();
+      if (retry.timedOut) throw timeoutError();
+      res = retry.response;
+      if (!res.ok) {
+        const t2 = await res.text().catch(() => "");
+        throw new Error(`Ollama API hatası (${res.status}): ${t2 || res.statusText}`);
+      }
+    } else {
+      throw new Error(`Ollama API hatası (${res.status}): ${text || res.statusText}`);
+    }
   }
 
   const reader = res.body.getReader();

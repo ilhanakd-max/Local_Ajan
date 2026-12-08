@@ -111,3 +111,90 @@ export function repairArgs(args, schema) {
   for (const [k, v] of Object.entries(fixed)) fixed[k] = coerce(v, propType(props[k]));
   return fixed;
 }
+
+// ---------------------------------------------------------------------------
+// v0.5: doğrulama + anlaşılır hata mesajları (ufak modeller hatadan öğrenir,
+// ama yalnızca hata mesajı NE yapacağını açıkça söylüyorsa).
+// ---------------------------------------------------------------------------
+
+const EXAMPLE_VALUES = {
+  path: "src/app.js", content: "...", old_str: "eski metin", new_str: "yeni metin",
+  command: "ls", pattern: "*.js", start_line: 1, end_line: 40, task_description: "...", query: "login",
+};
+
+export function usageExample(tool) {
+  const props = tool?.parameters?.properties || {};
+  const required = tool?.parameters?.required || [];
+  const args = {};
+  for (const k of required) args[k] = EXAMPLE_VALUES[k] ?? "...";
+  if (!Object.keys(args).length) {
+    const first = Object.keys(props)[0];
+    if (first) args[first] = EXAMPLE_VALUES[first] ?? ".";
+  }
+  return `<tool_call>\n${JSON.stringify({ name: tool.name, arguments: args })}\n</tool_call>`;
+}
+
+// Çağrıyı çalıştırmadan önce eksik/boş/yanlış tipli zorunlu parametreleri yakalar.
+// Sorun yoksa null, varsa modele gösterilecek mesajı döndürür.
+export function validateToolArgs(tool, args) {
+  const props = tool?.parameters?.properties || {};
+  const required = tool?.parameters?.required || [];
+  const a = args && typeof args === "object" ? args : {};
+  const problems = [];
+  for (const k of required) {
+    const v = a[k];
+    if (v === undefined || v === null) problems.push(`missing '${k}'`);
+    else if (typeof v === "string" && v === "" && k !== "content" && k !== "new_str") problems.push(`'${k}' is empty`);
+  }
+  for (const [k, v] of Object.entries(a)) {
+    const t = props[k]?.type;
+    if (t === "string" && v !== undefined && v !== null && typeof v !== "string") problems.push(`'${k}' must be a string`);
+    if (t === "integer" && v !== undefined && v !== null && !Number.isInteger(v)) problems.push(`'${k}' must be an integer`);
+  }
+  if (!problems.length) return null;
+  const sig = Object.keys(props).map((k) => (required.includes(k) ? k : `${k}?`)).join(", ");
+  return (
+    `Error: invalid arguments for '${tool.name}': ${problems.join("; ")}.\n` +
+    `Usage: ${tool.name}(${sig})\nExample:\n${usageExample(tool)}`
+  );
+}
+
+export function suggestTools(name, validNames, max = 3) {
+  const n = norm(name);
+  const scored = [...validNames]
+    .map((v) => ({ v, s: similarity(n, norm(v)) + (norm(v).includes(n) || n.includes(norm(v)) ? 0.3 : 0) }))
+    .sort((x, y) => y.s - x.s)
+    .filter((x) => x.s >= 0.4)
+    .slice(0, max)
+    .map((x) => x.v);
+  return scored;
+}
+
+// Ayrıştırılamayan bir araç çağrısı için modele ÖZGÜL bir düzeltme mesajı üretir.
+// (Genel "geçersiz biçim" yerine: hangi araç yok / JSON neden bozuk.)
+export function diagnoseToolCallText(text, validNames) {
+  const valid = [...validNames];
+  const nameM = /["']?(?:name|tool|function)["']?\s*[:=]\s*["']([A-Za-z0-9_\-. ]+)["']/i.exec(text)
+    || /<function\s*=\s*([A-Za-z0-9_]+)/i.exec(text);
+  if (nameM) {
+    const raw = nameM[1].trim();
+    if (!resolveToolName(raw, valid)) {
+      const sugg = suggestTools(raw, valid);
+      const hint = sugg.length ? ` Did you mean ${sugg.map((s) => `'${s}'`).join(" or ")}?` : "";
+      return `Error: tool '${raw}' does not exist.${hint} Available tools: ${valid.slice(0, 8).join(", ")}. Call one of them using <tool_call>{"name": "...", "arguments": {...}}</tool_call>.`;
+    }
+  }
+  const body = (/<tool_call>([\s\S]*)$/i.exec(text)?.[1] || "").trim();
+  if (body.startsWith("{")) {
+    try { JSON.parse(body.replace(/<\/tool_call>[\s\S]*$/i, "")); }
+    catch (e) {
+      const multi = /"(?:content|new_str|command)"\s*:\s*"[^"]*\n/.test(body);
+      return (
+        `Error: your tool call is not valid JSON (${String(e.message).slice(0, 80)}). ` +
+        (multi ? "Do not put real line breaks inside strings: write \\n instead. " : "") +
+        'Escape double quotes inside strings as \\". Return ONE <tool_call> with {"name": ..., "arguments": {...}}.'
+      );
+    }
+  }
+  return null;
+}

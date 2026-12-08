@@ -6,13 +6,13 @@ const PROFILES = [
   { name_pattern: /^openrouter\//i, num_ctx: 32768, temperature: 0.1, native_tool_call: true, prompt_level: "standard", max_tool_output: 30000, supports_think_control: false, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 2 },
   { name_pattern: /^ninerouter\//i, num_ctx: 8192, temperature: 0.1, native_tool_call: true, prompt_level: "standard", max_tool_output: 15000, supports_think_control: false, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 2 },
   { name_pattern: /^nvidia\//i, num_ctx: 32768, temperature: 0.1, native_tool_call: true, prompt_level: "standard", max_tool_output: 30000, supports_think_control: false, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 2 },
-  { name_pattern: /qwen3(?:\.\d+)?[.:\-]?\s*0\.[5-9]b/i, num_ctx: 4096, temperature: 0.15, native_tool_call: false, prompt_level: "minimal", max_tool_output: 4000, supports_think_control: true, disable_thinking: true, repeat_penalty: 1.2, parse_retry_limit: 3, num_predict: 3072, top_k: 20, top_p: 0.8 },
-  { name_pattern: /qwen3(?:\.\d+)?[.:\-]?\s*1\.[5-9]b/i, num_ctx: 8192, temperature: 0.15, native_tool_call: false, prompt_level: "minimal", max_tool_output: 8000, supports_think_control: true, disable_thinking: true, repeat_penalty: 1.15, parse_retry_limit: 3, num_predict: 4096, top_k: 20, top_p: 0.8 },
-  { name_pattern: /qwen3(?:\.\d+)?[.:\-]?\s*(?:2|3)(?:\.\d+)?b/i, num_ctx: 8192, temperature: 0.15, native_tool_call: false, prompt_level: "minimal", max_tool_output: 8000, supports_think_control: true, disable_thinking: true, repeat_penalty: 1.15, parse_retry_limit: 3, num_predict: 4096, top_k: 20, top_p: 0.8 },
+  { name_pattern: /qwen3(?:\.\d+)?[.:\-]?\s*0\.[5-9]b/i, num_ctx: 4096, temperature: 0.15, native_tool_call: false, prompt_level: "minimal", max_tool_output: 4000, supports_think_control: true, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 3, num_predict: 3072, top_k: 20, top_p: 0.8 },
+  { name_pattern: /qwen3(?:\.\d+)?[.:\-]?\s*1\.[5-9]b/i, num_ctx: 8192, temperature: 0.15, native_tool_call: false, prompt_level: "minimal", max_tool_output: 8000, supports_think_control: true, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 3, num_predict: 4096, top_k: 20, top_p: 0.8 },
+  { name_pattern: /qwen3(?:\.\d+)?[.:\-]?\s*(?:2|3)(?:\.\d+)?b/i, num_ctx: 8192, temperature: 0.15, native_tool_call: false, prompt_level: "minimal", max_tool_output: 8000, supports_think_control: true, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 3, num_predict: 4096, top_k: 20, top_p: 0.8 },
   { name_pattern: /qwen3(?:\.\d+)?[.:\-]?\s*4b/i, num_ctx: 16384, temperature: 0.2, native_tool_call: true, prompt_level: "minimal", max_tool_output: 20000, supports_think_control: true, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 2 },
   { name_pattern: /qwen3(?:\.\d+)?[.:\-]?\s*(?:8|14|32)b/i, num_ctx: 32768, temperature: 0.2, native_tool_call: true, prompt_level: "standard", max_tool_output: 35000, supports_think_control: true, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 2 },
   { name_pattern: /qwen3(?:\.\d+)?/i, num_ctx: 16384, temperature: 0.2, native_tool_call: true, prompt_level: "standard", max_tool_output: 20000, supports_think_control: true, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 2 },
-  { name_pattern: /qwen2\.5.*(?:0\.5|1\.5|3)b/i, num_ctx: 4096, temperature: 0.1, native_tool_call: false, prompt_level: "minimal", max_tool_output: 4000, supports_think_control: false, disable_thinking: true, repeat_penalty: 1.15, parse_retry_limit: 3, num_predict: 3072, top_k: 20, top_p: 0.8 },
+  { name_pattern: /qwen2\.5.*(?:0\.5|1\.5|3)b/i, num_ctx: 4096, temperature: 0.1, native_tool_call: false, prompt_level: "minimal", max_tool_output: 4000, supports_think_control: false, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 3, num_predict: 3072, top_k: 20, top_p: 0.8 },
   { name_pattern: /qwen2\.5/i, num_ctx: 16384, temperature: 0.15, native_tool_call: true, prompt_level: "standard", max_tool_output: 20000, supports_think_control: false, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 2 },
   { name_pattern: /deepseek-r1/i, num_ctx: 16384, temperature: 0.2, native_tool_call: false, prompt_level: "standard", max_tool_output: 15000, supports_think_control: false, disable_thinking: false, repeat_penalty: 1.1, parse_retry_limit: 2 },
   { name_pattern: /llama3\.[1-3]|gemma|phi|mistral|codellama/i, num_ctx: 8192, temperature: 0.15, native_tool_call: false, prompt_level: "standard", max_tool_output: 10000, supports_think_control: false, disable_thinking: true, repeat_penalty: 1.15, parse_retry_limit: 2 },
@@ -23,7 +23,23 @@ function extractSizeB(modelName) {
   return m ? Number(m[1]) : null;
 }
 
-export function getProfileForModel(modelName) {
+const CLOUD_RE = /^(groq|openrouter|ninerouter|nvidia)\//i;
+
+// Boyuta göre katman bilgisi ekler (mevcut alanlara dokunmaz):
+//   tiny                 : <=1.2B — kısa "tiny" prompt, çalışma alanı özeti, daha sıkı bağlam
+//   constrained_recovery : <=2.5B — bozuk araç çağrısında JSON-şemalı kısıtlı yeniden çözümleme
+//   keep_alive           : modeli RAM'de tut (adımlar arası yeniden yükleme maliyetini önler)
+function applyTier(profile, modelName) {
+  const name = String(modelName || "");
+  const sizeB = CLOUD_RE.test(name) ? null : extractSizeB(name);
+  const tiny = sizeB !== null && sizeB <= 1.2;
+  const small = sizeB !== null && sizeB <= 2.5;
+  const out = { ...profile, tiny, constrained_recovery: small };
+  if (sizeB !== null) out.keep_alive = "30m";
+  return out;
+}
+
+function baseProfileForModel(modelName) {
   for (const profile of PROFILES) {
     if (profile.name_pattern.test(modelName)) {
       return { ...profile };
@@ -40,7 +56,7 @@ export function getProfileForModel(modelName) {
       max_tool_output: 4000,
       supports_think_control: false,
       disable_thinking: true,
-      repeat_penalty: 1.2,
+      repeat_penalty: 1.1,
       parse_retry_limit: 3,
       num_predict: 3072,
       top_k: 20,
@@ -59,6 +75,10 @@ export function getProfileForModel(modelName) {
     repeat_penalty: 1.15,
     parse_retry_limit: 2,
   };
+}
+
+export function getProfileForModel(modelName) {
+  return applyTier(baseProfileForModel(String(modelName || "")), modelName);
 }
 
 const SKIP_DIRS = new Set([

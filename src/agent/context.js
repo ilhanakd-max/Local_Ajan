@@ -18,6 +18,69 @@ export function truncateToolOutput(output, maxLength = 2000, keepTail = 0) {
   );
 }
 
+
+// ---------------------------------------------------------------------------
+// v0.5: bağlam sıkıştırma. Bütçe aşılınca mesajları ATMADAN önce, eski ve büyük
+// içerikleri (okunmuş dosyalar, modelin yazdığı dosya gövdeleri, eklenmiş dosyalar)
+// kısa notlara çevirir. Girdi dizisi/mesajları DEĞİŞTİRİLMEZ (yeni nesneler döner).
+// ---------------------------------------------------------------------------
+const TOOL_RESULT_RE = /^Tool Result \(([A-Za-z0-9_]+)\):\n/;
+const COMPACT_MIN = 600;
+
+function lineCount(text) {
+  return text ? text.split("\n").length : 0;
+}
+
+export function compactMessage(msg) {
+  const text = msg?.content;
+  if (typeof text !== "string" || text.length < COMPACT_MIN) return msg;
+
+  if (msg.role === "user") {
+    const tr = TOOL_RESULT_RE.exec(text);
+    if (tr) {
+      const tool = tr[1];
+      const body = text.slice(tr[0].length);
+      if (tool === "read_file") {
+        const first = (body.split("\n").find((l) => l.trim()) || "").trim().slice(0, 80);
+        return { ...msg, content: `Tool Result (read_file): [eski çıktı özetlendi: ${lineCount(body)} satır, ${body.length} krk; ilk satır: "${first}". Gerekirse dosyayı yeniden oku.]` };
+      }
+      if (tool === "run_shell") {
+        // Hata genelde sondadır: son kısmı koru.
+        return { ...msg, content: `Tool Result (run_shell): [eski çıktı kısaltıldı, ${body.length} krk; son kısım:]\n${body.slice(-300)}` };
+      }
+      if (tool === "grep" || tool === "glob" || tool === "list_dir" || tool === "semantic_code_search") {
+        return { ...msg, content: `Tool Result (${tool}): [eski çıktı kısaltıldı, ${lineCount(body)} satır; ilk satırlar:]\n${body.split("\n").slice(0, 4).join("\n").slice(0, 300)}` };
+      }
+      return { ...msg, content: `Tool Result (${tool}): [eski çıktı kısaltıldı: ${body.length} krk]\n${body.slice(0, 200)}` };
+    }
+    if (text.includes("<attached_file ")) {
+      const compacted = text.replace(
+        /<attached_file path="([^"]*)">\n([\s\S]*?)\n<\/attached_file>/g,
+        (_m, p, body) => `<attached_file path="${p}">[içerik bağlamdan çıkarıldı: ${body.length} krk; gerekirse read_file ile oku]</attached_file>`
+      );
+      if (compacted !== text) return { ...msg, content: compacted };
+    }
+    return msg;
+  }
+
+  if (msg.role === "assistant" && text.includes("write_file") && text.includes("<tool_call")) {
+    const pathM = /["']path["']\s*:\s*["']([^"']+)["']/.exec(text);
+    if (pathM) {
+      return {
+        ...msg,
+        content: `<tool_call>{"name": "write_file", "arguments": {"path": "${pathM[1]}", "content": "[${text.length} karakterlik içerik yazıldı; bağlamdan çıkarıldı]"}}</tool_call>`,
+      };
+    }
+  }
+  return msg;
+}
+
+export function compactOldMessages(messages, keepRecent = 4) {
+  if (!messages || messages.length <= keepRecent) return messages;
+  const cut = messages.length - keepRecent;
+  return messages.map((m, i) => (i < cut ? compactMessage(m) : m));
+}
+
 export function prepareContext(
   messages,
   maxContext = 4096,
@@ -28,7 +91,7 @@ export function prepareContext(
   if (!messages || !messages.length) return messages;
 
   const systemMessages = messages.filter((m) => m.role === "system");
-  const rest = messages.filter((m) => m.role !== "system");
+  let rest = messages.filter((m) => m.role !== "system");
 
   const budgetTokens = Math.floor(maxContext * (1 - reserveForOutputRatio));
   const budgetChars = Math.max(500, Math.floor(budgetTokens * CHARS_PER_TOKEN));
@@ -42,6 +105,13 @@ export function prepareContext(
   }
 
   const effectiveBudget = Math.max(500, budgetChars - reservedLogChars);
+
+  // Bütçe aşılıyorsa önce eski/büyük içerikleri özetle; mesajı atmak son çare.
+  const totalRest = rest.reduce((acc, m) => acc + (m.content?.length || 0), 0);
+  if (used + totalRest > effectiveBudget) {
+    rest = compactOldMessages(rest, 4);
+  }
+
   const keptReversed = [];
   let dropped = false;
   for (let i = rest.length - 1; i >= 0; i--) {

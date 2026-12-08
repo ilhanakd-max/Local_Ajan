@@ -12,13 +12,13 @@
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-blue.svg)](package.json)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-🌐 **Official Website:** [ilhanakd-max.github.io/Local_Ajan](https://ilhanakd-max.github.io/Local_Ajan/)
+🌐 **Official Website:** [locai-cli.netlify.app](https://locai-cli.netlify.app/)
 
 ![LocAi Node.js CLI Preview](assets/nodejs_cli_preview.png)
 
-**LocAi v0.4.0-js**, harici npm bağımlılığı olmadan saf **Node.js 22+ (ESM)** ile çalışan, özellikle **0.6B–4B** arası küçük yerel modellerin gerçek projelerde güvenle kod yazabilmesi, dosya okuyabilmesi ve komut çalıştırabilmesi için tasarlanmış terminal tabanlı bir yapay zeka kodlama ajanıdır.
+**LocAi v0.5.0-js**, harici npm bağımlılığı olmadan saf **Node.js 22+ (ESM)** ile çalışan, özellikle **0.6B–4B** arası küçük yerel modellerin gerçek projelerde güvenle kod yazabilmesi, dosya okuyabilmesi ve komut çalıştırabilmesi için tasarlanmış terminal tabanlı bir yapay zeka kodlama ajanıdır.
 
-📦 **Version:** `0.4.0-js` • 📝 **Changelog:** [CHANGES_qwen3.md](CHANGES_qwen3.md) • 📦 **Kurulum:** [INSTALL.md](INSTALL.md)
+📦 **Version:** `0.5.0-js` • 📝 **Changelog:** [CHANGES_qwen3.md](CHANGES_qwen3.md) • 📦 **Kurulum:** [INSTALL.md](INSTALL.md)
 
 [🇹🇷 Türkçe Kılavuz](#türkçe-kılavuz) • [🇬🇧 English Guide](#english-guide) • [📦 Kurulum / Install](INSTALL.md) • [🤝 Katkı / Contribute](CONTRIBUTING.md)
 
@@ -28,7 +28,7 @@
 
 <h2 id="türkçe-kılavuz">🇹🇷 Türkçe Kılavuz</h2>
 
-### ✨ Neden LocAi (Node.js v0.4.0-js)?
+### ✨ Neden LocAi (Node.js v0.5.0-js)?
 
 - **Sıfır Bağımlılık, Anında Kurulum**: Saf Node.js 22+ ESM mimarisi (`npm link` ile saniyeler içinde `locai` komutu hazır).
 - **OpenCode Tarzı Yapıştırma (Bracketed Paste)**: Çok satırlı veya uzun metinleri terminale yapıştırdığınızda satır sonlarında erken gönderim yapmaz; `[Pasted #1 ~N lines]` pill'i olarak gösterir ve gönderimde tam metne açar.
@@ -90,7 +90,7 @@ locai
 
 <h2 id="english-guide">🇬🇧 English Guide</h2>
 
-### 🎯 What is LocAi v0.4.0-js?
+### 🎯 What is LocAi v0.5.0-js?
 LocAi is a **zero-dependency Node.js (ESM)** local AI coding agent engineered specifically to make small local LLMs (`0.6B–4B`) reliable on real codebases.
 
 ### ⚡ Quick Start
@@ -101,7 +101,7 @@ LocAi is a **zero-dependency Node.js (ESM)** local AI coding agent engineered sp
 git clone https://github.com/ilhanakd-max/Local_Ajan.git
 cd Local_Ajan
 npm link          # installs global `locai`, `lokal-ajan`, `localajan`
-locai --version   # LocAi (Node.js) v0.4.0-js
+locai --version   # LocAi (Node.js) v0.5.0-js
 locai
 ```
 

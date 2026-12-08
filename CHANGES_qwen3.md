@@ -1,3 +1,55 @@
+# v0.5.0 — Node.js sürümünde ufak model (qwen3:0.6b ve benzeri) kalite turu
+
+> **Ek (LocAi bakım notu):** Bu sürümde ayrıca PDF/Excel okuma ve Ollama zaman aşımı
+> iyileştirmeleri korunmuştur: `read_file` `.pdf` (pdftotext) ve `.xlsx/.xls/.ods`
+> (LibreOffice) dosyalarını doğrudan okur; sürükle-bırak ile eklenen belgeler otomatik
+> metne çevrilir. Ollama ilk-yanıt süresi varsayılan 10 dakikadır ve
+> `LOCAI_OLLAMA_TIMEOUT_MS` veya config `ollama_timeout` ile artırılabilir; bekleme
+> sırasında terminalde geçen süre gösterilir. Ayrıntı: `INSTALL.md`.
+
+Hedef: 0.6B-1B modellerin ajan döngüsünde en çok düştüğü yerleri kapatmak. v0.4.0'da "yalnızca
+Python sürümünde" olan üç özellik Node'a taşındı, üzerine yeni olanlar eklendi. Büyük modellerin
+(4B+) davranışı değişmedi; yeni davranışlar `profile.tiny` / `profile.constrained_recovery`
+bayraklarına bağlı.
+
+1. **Tiny prompt** (`profile.tiny`, ≤1.2B): ~470 token, yalnızca 7 çekirdek araç + tek örnek akış.
+   git / inceleme / anlamsal arama araçları, isteğte ilgili kelime geçince o tur eklenir
+   (kayıtlı tüm araçlar her zaman çalışır).
+2. **Çalışma alanı özeti**: tiny modellerde ilk istekte `<workspace>` bloğu (üst dizin listesi,
+   ~100 token) — "ne var?" keşif adımlarını ve uydurma dosya adlarını baştan keser.
+3. **Argüman doğrulama**: eksik/boş/yanlış tipli zorunlu parametre varsa araç ÇALIŞTIRILMAZ ve
+   kullanıcıya onay SORULMAZ; modele kullanım + örnek `<tool_call>` döner.
+4. **Hataya özel yönlendirme**: var olmayan araçta "şunu mu demek istedin + gerçek araç listesi",
+   kırık JSON'da nedene göre ipucu (gerçek satır sonu → `\n`, kaçırılmamış tırnak).
+5. **JSON-şemalı kısıtlı kurtarma** (`profile.constrained_recovery`, ≤2.5B, yalnızca gerçek
+   Ollama): ayrıştırılamayan çağrıda aynı bağlam Ollama `format` şemasıyla (araç adı `enum`,
+   parametre tipleri, zorunlu alanlar) bir kez yeniden çözülür; başarılıysa history'deki bozuk
+   metin temiz çağrıyla değişir. Başarısızsa eski "düzeltme iste" yoluna düşer.
+6. **Bağlam sıkıştırma**: bütçe aşılınca mesaj atmadan ÖNCE eski `read_file` çıktıları, modelin
+   yazdığı büyük `write_file` gövdeleri ve eklenmiş dosyalar kısa notlara çevrilir
+   (`run_shell` çıktısında son kısım korunur). Girdi mesajları değiştirilmez.
+7. **`edit_file` boşluk toleransı**: birebir eşleşme yoksa satırlar baş/son boşluktan arındırılıp
+   karşılaştırılır; TEK eşleşme varsa uygulanır ve dosyadaki gerçek girinti korunur
+   (belirsizse değiştirmez). Ufak modellerin en sık `edit_file` hatası budur.
+8. **Otomatik sözdizimi kontrolü**: `write_file`/`edit_file` başarılı olunca `.json` (JSON.parse),
+   `.js/.mjs/.cjs` (`node --check`), `.py` (`ast.parse`) kontrol edilir — kod ÇALIŞTIRILMAZ —
+   ve sonuç araç çıktısına eklenir. `config.auto_verify = false` ile kapatılır.
+9. **Hata/başarı ayrımlı sonuç notu**: başarısız adımda ("Error", sözdizimi hatası, sıfırdan farklı
+   çıkış kodu) "görevi bitir" yerine "hatayı oku, düzelt, tekrar dene" denir; üst üste 3 hatada
+   "tahmin etme, önce list_dir/read_file" uyarısı eklenir.
+10. **Ollama istemcisi**: `keep_alive: 30m` (adımlar arası model yeniden yükleme maliyeti yok),
+    `format` desteği, modelin `think` alanını reddetmesi (HTTP 400) durumunda alanı çıkarıp
+    bir kez yeniden deneme.
+11. **Örnekleme**: küçük profillerde `repeat_penalty` 1.15-1.2 → 1.1. JSON/kodda tırnak, virgül,
+    süslü parantez sürekli tekrar eder; yüksek tekrar cezası bunları bozabiliyordu. Döngüleri
+    zaten `RepetitionLoopGuard` yakalıyor. (Gerçek modelle A/B test edilmedi; `modelProfiles.js`
+    içinden tek satırla geri alınabilir.)
+
+Testler: 22 yeni test (`smallModelV05.test.js`, `ollamaClientV05.test.js`; sahte Ollama HTTP
+sunucusu dahil). Toplam 61, hepsi geçiyor.
+
+---
+
 # v0.4.0 — ufak modeller (qwen3:0.6b / 1.7b ve benzeri) için güvenilirlik turu
 
 Hedef: 0.6B-2B modellerde en sık görülen üç hata sınıfını (yanlış/uydurma araç ve
@@ -24,8 +76,8 @@ parametre adı, bağlamın dolması, bozuk JSON) kaynağında azaltmak. Büyük 
 6. **Örnekleme sınırları**: küçük profillere `num_predict` (3072-4096, dosya yazımını
    kesmeyecek kadar geniş), `top_k=20`, `top_p=0.8`.
 7. **Node.js sürümü**: araç/parametre onarımı, kuyruk koruyan kırpma, `edit_file` ipucu ve
-   örnekleme ayarları taşındı. (Tiny prompt, bağlam sıkıştırma ve kısıtlı kurtarma yalnızca
-   Python sürümünde.)
+   örnekleme ayarları taşındı. (Tiny prompt, bağlam sıkıştırma ve kısıtlı kurtarma v0.5.0'da
+   Node'a da eklendi — yukarıya bakın.)
 
 Testler: Python 26 yeni test (`tests/test_small_model_v04.py`, sahte Ollama ile uçtan uca
 döngü dahil), Node 7 yeni test (`nodejs/tests/smallModelV04.test.js`).

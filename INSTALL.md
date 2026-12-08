@@ -1,4 +1,4 @@
-# 📦 LocAi Kurulum Kılavuzu / Installation Guide (Node.js v0.4.0-js)
+# 📦 LocAi Kurulum Kılavuzu / Installation Guide (Node.js v0.5.0-js)
 
 **LocAi**, sıfır harici npm bağımlılığına sahip saf **Node.js (ESM)** tabanlı yerel AI kodlama ajanıdır. Windows, macOS ve Linux üzerinde çalışır.
 
@@ -95,7 +95,7 @@ locai
 | `--no-auto-confirm` | Her yazma/shell işlemi öncesi kullanıcı onayı iste |
 | `--ponytail` | Minimalist kodlama modu (sıfır aşırı mühendislik) |
 | `--session <ad>` | Kayıtlı oturumu yükle |
-| `-v, --version` | Sürüm bilgisini göster (`LocAi (Node.js) v0.4.0-js`) |
+| `-v, --version` | Sürüm bilgisini göster (`LocAi (Node.js) v0.5.0-js`) |
 | `-h, --help` | Yardım mesajını göster |
 
 ---
@@ -118,7 +118,7 @@ echo 'ollama_timeout = 1800' >> ~/.config/lokal-ajan/config.toml
 
 - **`Ctrl+P`**: Etkileşimli ok tuşlu model seçiciyi açar
 - **OpenCode Tarzı Yapıştırma**: Çok satırlı veya uzun metin yapıştırıldığında otomatik olarak `[Pasted #1 ~N lines]` pill'ine dönüşür; `Enter` ile gönderildiğinde tam metne açılır
-- **Dosya Sürükle-Bırak**: Terminale bir dosya yolu bıraktığınızda (örn. `'/yol/Plan.md'`) dosya içeriği otomatik olarak mesaja eklenir
+- **Dosya Sürükle-Bırak**: Terminale bir dosya yolu bıraktığınızda (örn. `'/yol/Plan.md'`) dosya içeriği otomatik olarak mesaja eklenir (`.pdf` ve `.xlsx/.xls/.ods` dahil)
 - `/help`: Tüm komutları listeler
 - `/model [ad]`: Model seçiciyi açar veya model değiştirir
 - `/log [clear]`: Küçük modeller için tutulan çalışma günlüğünü (`.locai/worklog.jsonl`) gösterir veya temizler

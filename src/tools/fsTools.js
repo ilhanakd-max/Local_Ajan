@@ -19,7 +19,7 @@ function formatDirEntries(dirPath, limit = 200) {
   if (entries.length > limit) {
     lines.push(`... (${entries.length - limit} more entries omitted; pass a more specific path)`);
   }
-  return lines.join("\n") || "(empty directory — write new files directly to '.')";
+  return lines.join("\n") || "(empty directory)";
 }
 
 function lineSimilarity(a, b) {
@@ -52,6 +52,59 @@ function editNotFoundMessage(targetPath, content, oldStr) {
     msg += " Call read_file to see the real content, then copy old_str EXACTLY from it.";
   }
   return msg;
+}
+
+
+// Küçük modeller girintiyi/satır sonu boşluğunu sık bozar. Birebir eşleşme yoksa, satırları
+// baş/son boşluktan arındırarak karşılaştır; TEK bir pencere eşleşirse onu değiştir.
+function fuzzyLineReplace(content, oldStr, newStr) {
+  const nl = content.includes("\r\n") ? "\r\n" : "\n";
+  const fileLines = content.split(/\r?\n/);
+  const oldLines = oldStr.split(/\r?\n/);
+  while (oldLines.length && !oldLines[0].trim()) oldLines.shift();
+  while (oldLines.length && !oldLines[oldLines.length - 1].trim()) oldLines.pop();
+  if (!oldLines.length || oldLines.length > fileLines.length) return null;
+  const want = oldLines.map((l) => l.trim());
+  const hits = [];
+  for (let i = 0; i + want.length <= fileLines.length; i++) {
+    let ok = true;
+    for (let j = 0; j < want.length; j++) {
+      if (fileLines[i + j].trim() !== want[j]) { ok = false; break; }
+    }
+    if (ok) hits.push(i);
+  }
+  if (hits.length !== 1) return { ambiguous: hits.length > 1 };
+  const at = hits[0];
+  const lead = (l) => /^\s*/.exec(l)[0];
+  const fileWin = fileLines.slice(at, at + want.length);
+  const newRaw = newStr.split(/\r?\n/);
+  const indentByText = new Map();
+  want.forEach((t, j) => { if (!indentByText.has(t)) indentByText.set(t, lead(fileWin[j])); });
+  const samePositions = newRaw.length === oldLines.length;
+  let prevInd = lead(fileWin[0]);
+  let prevOwn = lead(newRaw[0] || "");
+  const newLines = newRaw.map((l, k) => {
+    const t = l.trim();
+    if (!t) return "";
+    const own = lead(l);
+    let ind;
+    if (samePositions) {
+      const base = lead(fileWin[k]);
+      const oldOwn = lead(oldLines[k]);
+      ind = own.length > oldOwn.length ? base + own.slice(oldOwn.length) : base;
+    } else if (indentByText.has(t)) {
+      ind = indentByText.get(t);
+    } else if (own.length > prevOwn.length) {
+      ind = prevInd + own.slice(prevOwn.length);
+    } else {
+      ind = prevInd.slice(0, Math.max(0, prevInd.length - (prevOwn.length - own.length)));
+    }
+    prevInd = ind;
+    prevOwn = own;
+    return ind + t;
+  });
+  const out = [...fileLines.slice(0, at), ...newLines, ...fileLines.slice(at + want.length)];
+  return { updated: out.join(nl) };
 }
 
 export class ReadFileTool {
@@ -92,8 +145,8 @@ export class ReadFileTool {
         return `Note: '${targetPath}' is a directory, not a file. Use 'list_dir' next time.\nDirectory contents:\n${listing}`;
       }
 
-      const ext = path.extname(safePath).toLowerCase();
       let content;
+      const ext = path.extname(safePath).toLowerCase();
       if (ext === ".pdf" || isSpreadsheetPath(safePath)) {
         try {
           content = extractDocumentText(safePath);
@@ -200,6 +253,14 @@ export class EditFileTool {
     try {
       const content = fs.readFileSync(safePath, "utf8");
       if (!content.includes(old_str)) {
+        const fz = fuzzyLineReplace(content, old_str, new_str);
+        if (fz?.updated !== undefined) {
+          fs.writeFileSync(safePath, fz.updated, "utf8");
+          return `Successfully edited '${targetPath}' (old_str matched ignoring whitespace/indentation differences).`;
+        }
+        if (fz?.ambiguous) {
+          return `Error: 'old_str' matches multiple places in '${targetPath}' (ignoring whitespace). Include more surrounding lines.`;
+        }
         return editNotFoundMessage(targetPath, content, old_str);
       }
       const count = content.split(old_str).length - 1;

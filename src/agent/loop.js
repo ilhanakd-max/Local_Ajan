@@ -16,7 +16,10 @@ import { ansi } from "../ui/ansi.js";
 import { ChatHistory } from "./history.js";
 import { prepareContext, truncateToolOutput } from "./context.js";
 import { extractAllToolCalls } from "./parser.js";
-import { getSystemPrompt } from "./prompt.js";
+import { CORE_TOOLS, getSystemPrompt, pickExtraTools } from "./prompt.js";
+import { diagnoseToolCallText, validateToolArgs } from "./repair.js";
+import { buildToolCallSchema, parseConstrainedOutput, toolCallText } from "./constrained.js";
+import { verifyWrittenFile } from "./autoVerify.js";
 import { filterThinkingStream, stripThinking } from "./thinking.js";
 import { WorkLog } from "./workLog.js";
 import { SemanticMemory } from "./semanticMemory.js";
@@ -28,6 +31,27 @@ const PARTIAL_TAG_RE =
   /(<\s*\/?\s*t[a-zA-Z0-9_\s]*|<tool_?[a-zA-Z0-9_]*|<\|tool_?[a-zA-Z0-9_]*|<\s*\/?\s*f[a-zA-Z0-9_\s]*|\[(?:delegate|write|read|edit|list|glob|grep|git|run)[a-zA-Z0-9_]*)$/i;
 
 const MALFORMED_TAG_RE = /<tool_call|<\|tool_call_start\|>|<function[=\s]/i;
+
+const CONSTRAINED_HINT =
+  'Your last tool call was invalid. Reply with ONLY the JSON of the next tool call: {"name": "<tool>", "arguments": {...}}';
+const WORKSPACE_SKIP = new Set(["node_modules", ".git", ".locai", ".lokal_ajan", "dist", "build", "__pycache__", ".venv"]);
+
+// Çok ufak modeller için ilk istekte kısa çalışma alanı özeti: "ne var?" keşif adımlarını (ve
+// uydurma dosya adlarını) baştan engeller. ~100 token.
+function workspaceSnapshot(workdir, limit = 25) {
+  try {
+    const entries = fs
+      .readdirSync(workdir, { withFileTypes: true })
+      .filter((e) => !WORKSPACE_SKIP.has(e.name) && !e.name.startsWith("."))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    if (!entries.length) return "<workspace>(empty directory)</workspace>";
+    const lines = entries.slice(0, limit).map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
+    if (entries.length > limit) lines.push(`... (+${entries.length - limit} more)`);
+    return `<workspace>\n${lines.join("\n")}\n</workspace>`;
+  } catch {
+    return "";
+  }
+}
 
 function formatArgsPreview(args = {}) {
   const preview = {};
@@ -124,6 +148,7 @@ export class AgentLoop {
     nothinkMode = false,
     streamFn = null,
     quiet = false,
+    constrainedRecovery = null,
   }) {
     this.modelName = modelName;
     this.host = host;
@@ -136,6 +161,8 @@ export class AgentLoop {
     this.nothinkMode = Boolean(nothinkMode);
     this.streamFn = streamFn;
     this.quiet = quiet;
+    this._constrainedOpt = constrainedRecovery; // null = otomatik (profil + gerçek Ollama)
+    this._extraToolsHint = "";
 
     registry.setWorkdir(this.workdir);
     this.profile = getProfileForModel(modelName);
@@ -157,7 +184,40 @@ export class AgentLoop {
       workerModel: this.workerModel,
       ponytailMode: this.ponytailMode,
       nothinkMode: this.nothinkMode,
+      tiny: Boolean(this.profile.tiny),
+      extraTools: this.profile.tiny ? pickExtraTools(this._extraToolsHint) : [],
     });
+  }
+
+  _canConstrain() {
+    if (typeof this._constrainedOpt === "boolean") return this._constrainedOpt;
+    return (
+      Boolean(this.profile.constrained_recovery) &&
+      !this.streamFn &&
+      !resolveProvider(this.modelName, this.config)
+    );
+  }
+
+  _visibleToolNames() {
+    const all = registry.getAllTools().map((t) => t.name);
+    if (!this.profile.tiny) return all;
+    const want = new Set([...CORE_TOOLS, ...pickExtraTools(this._extraToolsHint)]);
+    return all.filter((n) => want.has(n));
+  }
+
+  // Bozuk araç çağrısında: aynı bağlamdan, JSON şemasıyla kısıtlı tek bir yeniden çözümleme.
+  async _constrainedRecover(prepared) {
+    const names = this._visibleToolNames();
+    const schema = buildToolCallSchema(names);
+    if (!schema) return null;
+    let out = "";
+    try {
+      const msgs = [...prepared, { role: "user", content: CONSTRAINED_HINT }];
+      for await (const chunk of filterThinkingStream(this._streamModel(msgs, { format: schema }))) out += chunk;
+    } catch {
+      return null;
+    }
+    return parseConstrainedOutput(out, new Set(names));
   }
 
   refreshPrompt() {
@@ -190,13 +250,14 @@ export class AgentLoop {
     this.refreshPrompt();
   }
 
-  async *_streamModel(messages) {
+  async *_streamModel(messages, { format = null } = {}) {
     if (this.streamFn) {
       yield* this.streamFn({
         model: this.modelName,
         messages,
         profile: this.profile,
         numCtx: this.activeNumCtx,
+        format,
       });
       return;
     }
@@ -228,6 +289,8 @@ export class AgentLoop {
       topK: this.profile.top_k || 0,
       topP: this.profile.top_p || 0,
       think: thinkOpt,
+      format,
+      keepAlive: this.profile.keep_alive || null,
       timeoutMs: cfgTimeoutSec > 0 ? cfgTimeoutSec * 1000 : 0,
     });
   }
@@ -247,43 +310,30 @@ export class AgentLoop {
       maxSteps: 12,
       config: this.config,
       ponytailMode: this.ponytailMode,
-      nothinkMode: this.nothinkMode,
       streamFn: this.streamFn,
       quiet: true,
     });
-    let filesList = Array.isArray(context_files) ? context_files : [];
-    if (typeof context_files === "string") {
-      try {
-        const parsed = JSON.parse(context_files);
-        filesList = Array.isArray(parsed) ? parsed : [context_files];
-      } catch {
-        filesList = context_files.trim() ? [context_files.trim()] : [];
-      }
-    }
-    const ctxNote = filesList.length ? `\nRelevant files: ${filesList.join(", ")}` : "";
-    let timer = null;
-    if (!this.quiet) {
-      let elapsed = 0;
-      timer = setInterval(() => {
-        elapsed += 5;
-        process.stdout.write(ansi.dim(`  ⏳ İşçi (${this.workerModel}) çalışıyor... (${elapsed}s)\n`));
-      }, 5000);
-    }
-    let out;
-    try {
-      out = await worker.runTurn(`${task_description}${ctxNote}`);
-    } finally {
-      if (timer) clearInterval(timer);
-    }
+    const ctxNote = context_files.length ? `\nRelevant files: ${context_files.join(", ")}` : "";
+    const out = await worker.runTurn(`${task_description}${ctxNote}`);
     if (!this.quiet) {
       const preview = String(out || "").split("\n")[0].slice(0, 100);
       console.log(`  ${ansi.gray("└─")} ${ansi.green("✓")} ${ansi.dim(`İşçi (${this.workerModel}): ${preview}`)}`);
     }
-    return `${out}\n\n[ORCHESTRATOR CHECK: Verify the worker's output using read_file/list_dir. If anything is missing, empty, or broken, call delegate_task again with exact fix instructions. Only confirm completion to the user once verified.]`;
+    return out;
   }
 
   async runTurn(userInput) {
     let enrichedInput = attachReferencedFiles(userInput, this.workdir, this.quiet);
+
+    if (this.profile.tiny) {
+      // Bu isteğe uygun ek araçları (git/inceleme/anlamsal arama) prompt'a ekle.
+      this._extraToolsHint = String(userInput || "");
+      this.history.updateSystemPrompt(this._buildPrompt());
+      if (this.history.getMessages().length <= 1) {
+        const snap = workspaceSnapshot(this.workdir);
+        if (snap) enrichedInput += `\n\n${snap}`;
+      }
+    }
 
     // Compact semantic retrieval for small coding models (only when index exists)
     if (this.semanticMemory?.enabled && !this.quiet) {
@@ -323,10 +373,10 @@ export class AgentLoop {
     const retryLimit = this.profile.parse_retry_limit ?? 2;
     let parseFailCount = 0;
     let emptyWriteNudgeCount = 0;
-    let consecutiveToolErrors = 0;
     let hasWrittenFile = false;
     let ranMkdir = false;
     let finalResponse = "";
+    let errStreak = 0;
 
     for (let step = 0; step < this.maxSteps; step++) {
       const workLogSummary = this.workLog.formatForPrompt(12);
@@ -389,14 +439,14 @@ export class AgentLoop {
           }
           rawOutput += chunk;
           tokenCount++;
-
+  
           if (tokenCount % 25 === 0 && detectTextRepetition(rawOutput)) {
             repetitionAborted = true;
             break;
           }
-
+  
           if (this.quiet) continue;
-
+  
           const marker = TOOL_MARKER_RE.exec(rawOutput);
           if (marker) {
             const cutIndex = marker.index;
@@ -478,7 +528,7 @@ export class AgentLoop {
         return cleaned || msg;
       }
 
-      const calls = extractAllToolCalls(cleaned, extraNames);
+      let calls = extractAllToolCalls(cleaned, extraNames);
 
       // Flush unprinted normal text if no tool calls were detected
       if (!this.quiet && !calls.length && cleaned.trim() && printedLen < rawOutput.length) {
@@ -519,15 +569,29 @@ export class AgentLoop {
         break;
       }
 
-      // Small-model recovery 3: Malformed / unparsed tool call tags
-      if (!calls.length && MALFORMED_TAG_RE.test(cleaned)) {
+      // Small-model recovery 3a: JSON-şemalı kısıtlı yeniden çözümleme (bozuk çağrıyı kurtarır)
+      const allNames = new Set(registry.getAllTools().map((t) => t.name));
+      const diag = !calls.length ? diagnoseToolCallText(cleaned, allNames) : null;
+      const looksLikeAttempt = MALFORMED_TAG_RE.test(cleaned) || (diag && /^\s*\{[\s\S]*\}\s*$/.test(cleaned));
+      if (!calls.length && looksLikeAttempt && this._canConstrain()) {
+        const rec = await this._constrainedRecover(prepared);
+        if (rec) {
+          calls = [rec];
+          this.history.replaceLastAssistant(toolCallText(rec));
+          if (!this.quiet) console.log(ansi.dim("  ↻ Bozuk araç çağrısı JSON şemasıyla kurtarıldı."));
+        }
+      }
+
+      // Small-model recovery 3b: ayrıştırılamayan çağrı -> modele ÖZGÜL düzeltme
+      if (!calls.length && (MALFORMED_TAG_RE.test(cleaned) || (diag && /^\s*\{[\s\S]*\}\s*$/.test(cleaned)))) {
         parseFailCount++;
         if (parseFailCount <= retryLimit) {
           if (!this.quiet) {
             console.log(ansi.dim(`Bozuk araç çağrısı algılandı, düzeltme gönderiliyor (${parseFailCount}/${retryLimit})...`));
           }
           this.history.addUser(
-            'Araç çağrın geçersiz biçimdeydi ve çalıştırılamadı. Lütfen geçerli bir JSON formatında <tool_call>{"name": "tool_name", "arguments": {...}}</tool_call> bloğu üret ve devam et.'
+            diag ||
+              'Araç çağrın geçersiz biçimdeydi ve çalıştırılamadı. Lütfen geçerli bir JSON formatında <tool_call>{"name": "tool_name", "arguments": {...}}</tool_call> bloğu üret ve devam et.'
           );
           continue;
         }
@@ -546,7 +610,7 @@ export class AgentLoop {
         if (claimsFileCreated && emptyWriteNudgeCount < 2) {
           emptyWriteNudgeCount++;
           this.history.addUser(
-            'HATA: Henüz hiçbir dosya yazmadın (`write_file` / `edit_file` çağrılmadı). `grep` veya `list_dir` çağırma — doğrudan `write_file` (yeni dosya için) veya `edit_file` (mevcut dosya için) aracını `<tool_call>` içinde çağır: <tool_call>{"name":"write_file","arguments":{"path":"...","content":"..."}}</tool_call>'
+            "HATA: Henüz hiçbir dosya yazmadın veya düzenlemedin (`write_file` / `edit_file` çağrılmadı). Değişiklik yaptığını söylemek dosyayı değiştirmez! Önce `read_file` ile dosyayı oku, ardından `edit_file` (veya `write_file`) aracını `<tool_call>` içinde çağırarak değişikliği gerçekten uygula."
           );
           continue;
         }
@@ -593,11 +657,13 @@ export class AgentLoop {
           continue;
         }
 
-        if (this.workerModel && ["write_file", "edit_file", "run_shell"].includes(tool.name)) {
-          this.history.addToolResult(
-            tool.name,
-            `Error: Orkestratör modu aktif! '${tool.name}' aracını doğrudan kullanma; bu işi 'delegate_task' ile işçi modele ('${this.workerModel}') devret.`
-          );
+        // Eksik/yanlış parametreli çağrıyı çalıştırma (ve kullanıcıya onay sorma): net örnekle geri bildir.
+        const invalid = validateToolArgs(tool, call.args || {});
+        if (invalid) {
+          this.history.addToolResult(tool.name, invalid);
+          this.workLog.add(tool.name, `${formatArgsPreview(call.args || {})} -> ${invalid.split("\n")[0].slice(0, 120)}`);
+          errStreak++;
+          if (!this.quiet) console.log(`  ${ansi.gray("└─")} ${ansi.red("✗")} ${ansi.dim(invalid.split("\n")[0].slice(0, 120))}`);
           continue;
         }
 
@@ -617,21 +683,26 @@ export class AgentLoop {
         let result;
         try {
           result = await tool.run(call.args || {});
-          const isErrResult = /^(Error|Hata)/i.test(String(result ?? ""));
-          if (!isErrResult) {
-            consecutiveToolErrors = 0;
-            if (tool.name === "write_file" || tool.name === "edit_file") {
+          if (tool.name === "write_file" || tool.name === "edit_file") {
+            if (!/^(Error|Hata)/i.test(String(result ?? ""))) {
               hasWrittenFile = true;
             }
-          } else {
-            consecutiveToolErrors++;
-          }
-          if (tool.name === "run_shell" && /\bmkdir\b/i.test(String(call.args?.command || ""))) {
+          } else if (tool.name === "run_shell" && /\bmkdir\b/i.test(String(call.args?.command || ""))) {
             ranMkdir = true;
           }
         } catch (err) {
-          consecutiveToolErrors++;
           result = `Error executing '${tool.name}': ${err.message}`;
+        }
+
+        // Yazma/düzenleme başarılıysa kodu ÇALIŞTIRMADAN sözdizimini kontrol et; sonucu araç çıktısına ekle.
+        if (
+          (tool.name === "write_file" || tool.name === "edit_file") &&
+          this.config.auto_verify !== false &&
+          !/^(Error|Hata)/i.test(String(result ?? "")) &&
+          call.args?.path
+        ) {
+          const note = verifyWrittenFile(call.args.path, this.workdir);
+          if (note) result = `${result}\n${note}`;
         }
 
         const truncated = truncateToolOutput(
@@ -641,20 +712,32 @@ export class AgentLoop {
         );
         const previewLine = truncated.split("\n")[0].slice(0, 120);
         this.workLog.add(tool.name, `${formatArgsPreview(call.args || {})} -> ${previewLine}`);
-        this.history.addToolResult(
-          tool.name,
-          `${truncated}\n(Kalan başka işlem yoksa görevi bitir; kodu tekrar yazma, 1 kısa cümleyle ne yapıldığını söyle ve dur.)`
-        );
+        const failed =
+          /^(Error|Hata)/i.test(truncated) ||
+          /Syntax check FAILED/.test(truncated) ||
+          /^Command exited with code [1-9]/.test(truncated);
+        errStreak = failed ? errStreak + 1 : 0;
+        let suffix;
+        if (failed) {
+          suffix = this.profile.tiny
+            ? "(This step FAILED. Read the error, fix the arguments or the code, and call a tool again. Do not give up.)"
+            : "(Bu adım BAŞARISIZ oldu. Hatayı oku, parametreleri/kodu düzelt ve aracı yeniden çağır; bırakma.)";
+          if (errStreak >= 3 && errStreak % 3 === 0) {
+            suffix += this.profile.tiny
+              ? " You failed 3 times in a row: stop guessing, inspect the real state with list_dir or read_file first."
+              : " Üst üste 3 hata aldın: tahmin etmeyi bırak, önce list_dir veya read_file ile gerçek durumu incele.";
+          }
+        } else {
+          suffix = this.profile.tiny
+            ? "(If nothing else remains: finish with ONE short sentence. Do not repeat code.)"
+            : "(Kalan başka işlem yoksa görevi bitir; kodu tekrar yazma, 1 kısa cümleyle ne yapıldığını söyle ve dur.)";
+        }
+        this.history.addToolResult(tool.name, `${truncated}\n${suffix}`);
         if (!this.quiet) {
           const preview = truncated.split("\n")[0].slice(0, 120);
           const isErr = /^(Error|Hata)/i.test(preview);
           const badge = isErr ? ansi.red("✗") : ansi.green("✓");
           console.log(`  ${ansi.gray("└─")} ${badge} ${ansi.dim(preview)}`);
-        }
-        if (hasWrittenFile && consecutiveToolErrors >= 3) {
-          const stopMsg = "Görev tamamlandı (dosya başarıyla yazıldı; tekrarlayan hatalı araç çağrıları durduruldu).";
-          if (!this.quiet) console.log(ansi.yellow(`  ⚠ ${stopMsg}`));
-          return stopMsg;
         }
       }
     }

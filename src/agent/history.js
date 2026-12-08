@@ -19,6 +19,17 @@ export class ChatHistory {
     this.messages.push({ role: "assistant", content });
   }
 
+  // Kısıtlı kurtarma başarılı olunca bozuk asistan metnini temiz çağrıyla değiştirir.
+  replaceLastAssistant(content) {
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      if (this.messages[i].role === "assistant") {
+        this.messages[i] = { role: "assistant", content };
+        return true;
+      }
+    }
+    return false;
+  }
+
   addToolResult(toolName, result) {
     this.messages.push({
       role: "user",
