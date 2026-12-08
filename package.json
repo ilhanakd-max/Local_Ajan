@@ -15,5 +15,6 @@
   "engines": {
     "node": ">=22.0.0"
   },
+  "homepage": "https://locai-cli.netlify.app/",
   "license": "MIT"
 }
