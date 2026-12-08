@@ -415,13 +415,16 @@ export class AgentLoop {
       }
 
       // Ollama ilk baytı gönderene kadar (model yükleme + büyük istem işleme) sessiz kalır;
-      // kullanıcıya takılmış gibi görünmemesi için geçen süreyi bildir.
+      // kullanıcıya takılmış gibi görünmemesi için geçen süreyi ve gerçek istem boyutunu bildir.
+      const promptTokens = Math.max(1, Math.round(JSON.stringify(prepared).length / 3.5));
       const waitStartedAt = Date.now();
       let waitNotice = null;
       if (!this.quiet) {
         waitNotice = setInterval(() => {
           const secs = Math.round((Date.now() - waitStartedAt) / 1000);
-          const msg = `⏳ yanıt bekleniyor (${secs} sn · bağlam ${this.activeNumCtx} token)`;
+          const slowHint =
+            secs >= 60 ? " · model yükleniyor veya istem CPU'da işleniyor; Ctrl+C ile iptal" : "";
+          const msg = `⏳ yanıt bekleniyor (${secs} sn · istem ~${promptTokens} token / pencere ${this.activeNumCtx} token)${slowHint}`;
           if (isTTY) {
             process.stdout.write(`\r\x1b[K  ${ansi.dim(msg)}`);
             spinnerActive = true;

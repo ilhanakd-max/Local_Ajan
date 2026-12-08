@@ -3,9 +3,9 @@
 > **Ek (LocAi bakım notu):** Bu sürümde ayrıca PDF/Excel okuma ve Ollama zaman aşımı
 > iyileştirmeleri korunmuştur: `read_file` `.pdf` (pdftotext) ve `.xlsx/.xls/.ods`
 > (LibreOffice) dosyalarını doğrudan okur; sürükle-bırak ile eklenen belgeler otomatik
-> metne çevrilir. Ollama ilk-yanıt süresi varsayılan 10 dakikadır ve
+> metne çevrilir. Ollama ilk-yanıt süresi varsayılan 30 dakikadır ve
 > `LOCAI_OLLAMA_TIMEOUT_MS` veya config `ollama_timeout` ile artırılabilir; bekleme
-> sırasında terminalde geçen süre gösterilir. Ayrıntı: `INSTALL.md`.
+> sırasında terminalde geçen süre ve istem boyutu gösterilir. Ayrıntı: `INSTALL.md`.
 
 Hedef: 0.6B-1B modellerin ajan döngüsünde en çok düştüğü yerleri kapatmak. v0.4.0'da "yalnızca
 Python sürümünde" olan üç özellik Node'a taşındı, üzerine yeni olanlar eklendi. Büyük modellerin

@@ -15,6 +15,18 @@ export async function listOllamaModels(host = "http://localhost:11434") {
   }
 }
 
+// Yerel CPU çıkarımında büyük PDF/Excel istemlerinin işlenmesi uzun sürebilir.
+// 30 dakika, 10 dakikalık eski sınırın aksine tipik 4B CPU yüklerini kapsar.
+export const DEFAULT_OLLAMA_TIMEOUT_MS = 30 * 60 * 1000;
+
+export function resolveOllamaTimeoutMs(timeoutMs = 0) {
+  const explicit = Number(timeoutMs);
+  if (explicit > 0) return explicit;
+  const fromEnv = Number(process.env.LOCAI_OLLAMA_TIMEOUT_MS);
+  if (fromEnv > 0) return fromEnv;
+  return DEFAULT_OLLAMA_TIMEOUT_MS;
+}
+
 export async function* chatStreamOllama({
   model,
   messages,
@@ -53,20 +65,17 @@ export async function* chatStreamOllama({
   const url = `${host.replace(/\/$/, "")}/api/chat`;
   // CPU'da büyük istemler (PDF/Excel içeriği) ve model yükleme ilk bayttan önce
   // uzun sürebilir; varsayılan üst sınır cömert tutulur ve ayarlanabilir.
-  const effectiveTimeoutMs =
-    Number(timeoutMs) > 0
-      ? Number(timeoutMs)
-      : Number(process.env.LOCAI_OLLAMA_TIMEOUT_MS) > 0
-        ? Number(process.env.LOCAI_OLLAMA_TIMEOUT_MS)
-        : 600000;
+  const effectiveTimeoutMs = resolveOllamaTimeoutMs(timeoutMs);
   const startedAt = Date.now();
   const timeoutError = () => {
     const secs = Math.round((Date.now() - startedAt) / 1000);
     return new Error(
-      `Ollama ${secs} sn içinde yanıt vermedi (${url}). Model yükleniyor ya da büyük istem (${Math.round(
+      `Ollama ${secs} sn içinde yanıt vermedi (${url}). Tanımlı ilk-yanıt süresi ${Math.round(
+        effectiveTimeoutMs / 60000
+      )} dakikadır; model yükleme veya büyük istem (${Math.round(
         JSON.stringify(messages).length / 3.5
-      )}~ token) CPU'da işleniyor olabilir. Süreyi artırmak için: LOCAI_OLLAMA_TIMEOUT_MS=1800000 ` +
-        "veya config.toml içine ollama_timeout = 1800 (saniye) yazın. Daha küçük bir bağlam için daha küçük dosyalar/bölümler okuyun (read_file start_line/end_line)."
+      )}~ token) CPU'da bu süreyi aşmış olabilir. Süreyi artırmak için: LOCAI_OLLAMA_TIMEOUT_MS=3600000 ` +
+        "veya config.toml içine ollama_timeout = 3600 (saniye) yazın. Daha hızlı yanıt için daha küçük bir model (ör. qwen3:1.7b) kullanın ya da dosyaları start_line/end_line ile bölerek okuyun. Not: iptal edilse bile Ollama arka planda hesaplamaya devam edebilir; 'ollama ps' ile kontrol edin."
     );
   };
   const fetchWithTimeout = async () => {

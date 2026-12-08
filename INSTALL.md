@@ -102,15 +102,20 @@ locai
 
 ## ⏱️ Zaman Aşımları / Timeouts
 
-Büyük PDF/Excel dosyaları veya CPU'da model yükleme, Ollama'nın ilk yanıtını geciktirebilir. Varsayılan ilk-yanıt süresi **10 dakikadır** ve iki şekilde artırılabilir:
+Büyük PDF/Excel dosyaları veya CPU'da model yükleme, Ollama'nın ilk yanıtını geciktirebilir. Varsayılan ilk-yanıt süresi **30 dakikadır** ve iki şekilde artırılabilir:
 
 ```bash
 # Ortam değişkeni (milisaniye)
-LOCAI_OLLAMA_TIMEOUT_MS=1800000 locai
+LOCAI_OLLAMA_TIMEOUT_MS=3600000 locai
 
 # veya ~/.config/lokal-ajan/config.toml (saniye)
-echo 'ollama_timeout = 1800' >> ~/.config/lokal-ajan/config.toml
+echo 'ollama_timeout = 3600' >> ~/.config/lokal-ajan/config.toml
 ```
+
+> CPU'da 4B ve üzeri modellerde büyük belgeler 10-30 dakika sürebilir. Bekleme sırasında
+> terminalde geçen süre ve istem boyutu gösterilir; `Ctrl+C` ile iptal edebilirsiniz.
+> Zaman aşımından sonra Ollama arka planda hesaplamaya devam edebilir; `ollama ps` ile
+> kontrol edin. Daha hızlı sonuç için `qwen3:1.7b` gibi daha küçük bir model kullanın.
 
 ---
 
