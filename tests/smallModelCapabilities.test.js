@@ -26,6 +26,15 @@ test("parser recovers malformed write_file JSON, arg_key format, and code-block 
   const summary = "Tüm dosyalar oluşturuldu (`saat.html`):\n```html\n<h1>Saat</h1>\n```";
   const c4 = extractAllToolCalls(summary);
   assert.equal(c4.length, 0);
+
+  // Model dosya adını yanıtında söylemese bile kullanıcı isteğindeki ad ipucu olarak kullanılır.
+  const noName = "Here is the complete calculator:\n```html\n<h1>Hesap</h1>\n```";
+  assert.equal(extractAllToolCalls(noName).length, 0);
+  const c5 = extractAllToolCalls(noName, null, "calculator.html dosyası oluştur");
+  assert.equal(c5.length, 1);
+  assert.equal(c5[0].name, "write_file");
+  assert.equal(c5[0].args.path, "calculator.html");
+  assert.ok(c5[0].args.content.includes("Hesap"));
 });
 
 test("AgentLoop retries on think-only empty output and malformed tool tags", async () => {

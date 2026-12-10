@@ -204,10 +204,56 @@ function tryParseArgKeyValue(inner, validNames) {
   return Object.keys(args).length ? { name: toolMatch[1], args } : null;
 }
 
+const FILE_EXT_PATTERN =
+  "(?:html?|css|js|py|txt|json|toml|ya?ml|md|sh|ts|tsx|jsx|go|rs|java|cpp|c|h|sql)";
 const FILENAME_RE =
-  "[a-zA-Z0-9_\\-]+(?:\\.[a-zA-Z0-9_\\-]+)*\\.(?:html?|css|js|py|txt|json|toml|ya?ml|md|sh|ts|tsx|jsx|go|rs|java|cpp|c|h|sql)";
+  `(?:[a-zA-Z0-9_.\\-]+/)*[a-zA-Z0-9_.\\-]+\\.${FILE_EXT_PATTERN}`;
 const ALREADY_DONE_RE =
   /(?:dosya(?:lar)?\s+(?:oluşturuldu|kaydedildi|hazır|yazıldı)|tüm\s+dosyalar\s+hazır|files?\s+(?:created|saved|written|ready))/i;
+
+// Kullanıcının isteminde geçen gerçek dosya adlarını çıkarır. Model kod bloğunu
+// sohbete yazdığında (dosya adını yanında tekrar etmeden) bu adları eşlemek için kullanılır.
+export function extractRequestedFilenames(text) {
+  const out = [];
+  const seen = new Set();
+  const re = new RegExp(
+    "(?:^|[\\s`'\"(\\[*])((?:\\.{1,2}/)?(?:[a-zA-Z0-9_.\\-]+/)*[a-zA-Z0-9_.\\-]+\\." +
+      FILE_EXT_PATTERN +
+      ")(?=$|[\\s`'\")\\],:;.*])",
+    "gi"
+  );
+  for (const m of String(text || "").matchAll(re)) {
+    const name = m[1].replace(/^\.\//, "");
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      out.push(name);
+    }
+  }
+  return out;
+}
+
+const EXT_LANGS = {
+  html: ["html", "htm", "xhtml", ""],
+  htm: ["html", "htm", "xhtml", ""],
+  css: ["css"],
+  js: ["js", "javascript", "mjs", "cjs", "jsx"],
+  ts: ["ts", "typescript", "tsx"],
+  py: ["python", "py"],
+  json: ["json"],
+  md: ["markdown", "md"],
+  txt: ["", "text", "txt"],
+  sh: ["sh", "bash", "shell", "zsh"],
+  yml: ["yaml", "yml"],
+  yaml: ["yaml", "yml"],
+  toml: ["toml"],
+};
+
+function languageMatchesFile(lang, filename) {
+  if (!lang) return true;
+  const ext = (String(filename).split(".").pop() || "").toLowerCase();
+  const allowed = EXT_LANGS[ext];
+  return allowed ? allowed.includes(lang) : false;
+}
 
 function nearestFilename(prefix, suffix) {
   const preRe = new RegExp("[`'\"( ](" + FILENAME_RE + ")[`'\")\\s]?", "gi");
@@ -221,11 +267,19 @@ function nearestFilename(prefix, suffix) {
   return sm ? sm[1] : null;
 }
 
-function extractCodeFilesWithNames(text) {
-  if (ALREADY_DONE_RE.test(text)) return [];
+function extractCodeFilesWithNames(text, hintText = "") {
+  // İpucu (kullanıcının istemindeki dosya adı) varsa, model "dosya hazır" dese bile
+  // kodu yakala: henüz diske gerçekten yazılmış bir dosya yok. İpucu yoksa eski
+  // davranış korunur (tamamlandı denildiyse tekrar yazma).
+  if (!hintText && ALREADY_DONE_RE.test(text)) return [];
   const blockRe = /```([a-zA-Z0-9_+.-]*)\s*\n?([\s\S]*?)```/g;
   const pairs = [];
   const seen = new Set();
+  // Kullanıcının isteğinde TEK bir dosya adı varsa, model kod bloğunun yanında dosya
+  // adını tekrar etmediğinde yedek hedef olarak kullan (dil uyumluysa).
+  const hintFiles = hintText ? extractRequestedFilenames(hintText) : [];
+  const hintFilename = hintFiles.length === 1 ? hintFiles[0] : null;
+  let hintUsed = false;
   let m;
   while ((m = blockRe.exec(text)) !== null) {
     const lang = (m[1] || "").trim().toLowerCase();
@@ -236,7 +290,11 @@ function extractCodeFilesWithNames(text) {
     const prefix = text.slice(Math.max(0, start - 1000), start);
     const nextFence = text.indexOf("```", end);
     const suffix = nextFence !== -1 ? text.slice(end, nextFence) : text.slice(end);
-    const filename = nearestFilename(prefix, suffix);
+    let filename = nearestFilename(prefix, suffix);
+    if (!filename && hintFilename && !hintUsed && languageMatchesFile(lang, hintFilename)) {
+      filename = hintFilename;
+      hintUsed = true;
+    }
     if (filename && !seen.has(filename)) {
       seen.add(filename);
       pairs.push({ name: "write_file", args: { path: filename, content: code } });
@@ -245,12 +303,12 @@ function extractCodeFilesWithNames(text) {
   return pairs;
 }
 
-export function extractToolCall(rawText, extraValidNames = null) {
-  const calls = extractAllToolCalls(rawText, extraValidNames);
+export function extractToolCall(rawText, extraValidNames = null, hintText = "") {
+  const calls = extractAllToolCalls(rawText, extraValidNames, hintText);
   return calls.length ? calls[0] : null;
 }
 
-export function extractAllToolCalls(rawText, extraValidNames = null) {
+export function extractAllToolCalls(rawText, extraValidNames = null, hintText = "") {
   let text = stripThinking(rawText || "");
   text = normalizeBrokenTags(text);
   const validNames = buildValidNames(extraValidNames);
@@ -293,7 +351,7 @@ export function extractAllToolCalls(rawText, extraValidNames = null) {
 
   // 4. Code-block file fallback (e.g. `saat.html` + ```html ... ```)
   if (validNames.has("write_file")) {
-    const codeFiles = extractCodeFilesWithNames(text);
+    const codeFiles = extractCodeFilesWithNames(text, hintText);
     if (codeFiles.length) return codeFiles;
   }
 

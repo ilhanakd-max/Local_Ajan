@@ -15,7 +15,7 @@ import { extractDocumentText, isDocumentPath } from "../tools/documentText.js";
 import { ansi } from "../ui/ansi.js";
 import { ChatHistory } from "./history.js";
 import { prepareContext, truncateToolOutput } from "./context.js";
-import { extractAllToolCalls } from "./parser.js";
+import { extractAllToolCalls, extractRequestedFilenames } from "./parser.js";
 import { CORE_TOOLS, getSystemPrompt, pickExtraTools } from "./prompt.js";
 import { diagnoseToolCallText, validateToolArgs } from "./repair.js";
 import { buildToolCallSchema, parseConstrainedOutput, toolCallText } from "./constrained.js";
@@ -31,6 +31,22 @@ const PARTIAL_TAG_RE =
   /(<\s*\/?\s*t[a-zA-Z0-9_\s]*|<tool_?[a-zA-Z0-9_]*|<\|tool_?[a-zA-Z0-9_]*|<\s*\/?\s*f[a-zA-Z0-9_\s]*|\[(?:delegate|write|read|edit|list|glob|grep|git|run)[a-zA-Z0-9_]*)$/i;
 
 const MALFORMED_TAG_RE = /<tool_call|<\|tool_call_start\|>|<function[=\s]/i;
+
+// Kullanıcı yeni bir dosya/program/sayfa mı istiyor? Bu durumda model kodu sohbete
+// yapıştırırsa kodu dosyaya yazması için ek bir yol izleriz (küçük modeller sık yapar).
+const FILE_WRITE_VERB_RE =
+  /\b(create|make|build|write|generate|save|produce|implement|add|update|edit|modify|fix|refactor|change|oluştur|yaz|kaydet|hazırla|ekle|güncelle|düzelt|değiştir)\b/i;
+const FILE_WRITE_OBJECT_RE =
+  /\.(?:html?|css|js|py|txt|json|toml|ya?ml|md|sh|ts|tsx|jsx|go|rs|java|cpp|c|h|sql)\b|\b(dosya|file|sayfa|page|uygulama|app|program|script|component|bileşen)\b/i;
+
+function wantsFileWrite(text) {
+  const s = String(text || "");
+  return FILE_WRITE_VERB_RE.test(s) && FILE_WRITE_OBJECT_RE.test(s);
+}
+
+function hasFencedCode(text) {
+  return /```[a-zA-Z0-9_+.-]*\s*\n[\s\S]{20,}/.test(String(text || ""));
+}
 
 const CONSTRAINED_HINT =
   'Your last tool call was invalid. Reply with ONLY the JSON of the next tool call: {"name": "<tool>", "arguments": {...}}';
@@ -531,7 +547,7 @@ export class AgentLoop {
         return cleaned || msg;
       }
 
-      let calls = extractAllToolCalls(cleaned, extraNames);
+      let calls = extractAllToolCalls(cleaned, extraNames, userInput);
 
       // Flush unprinted normal text if no tool calls were detected
       if (!this.quiet && !calls.length && cleaned.trim() && printedLen < rawOutput.length) {
@@ -613,7 +629,7 @@ export class AgentLoop {
         if (claimsFileCreated && emptyWriteNudgeCount < 2) {
           emptyWriteNudgeCount++;
           this.history.addUser(
-            "HATA: Henüz hiçbir dosya yazmadın veya düzenlemedin (`write_file` / `edit_file` çağrılmadı). Değişiklik yaptığını söylemek dosyayı değiştirmez! Önce `read_file` ile dosyayı oku, ardından `edit_file` (veya `write_file`) aracını `<tool_call>` içinde çağırarak değişikliği gerçekten uygula."
+            "HATA: Henüz hiçbir dosya yazmadın veya düzenlemedin (`write_file` / `edit_file` çağrılmadı). Kod bloğu yazmak dosyayı oluşturmaz! Az önce ürettiğin kodu sohbete yapıştırma; onu `write_file` aracının `content` parametresine koy ve `path` için somut bir dosya adı ver (ör. kullanıcının istediği ad). Önce gerekirse `read_file` ile dosyayı oku, ardından `edit_file` (veya `write_file`) aracını `<tool_call>` içinde çağırarak değişikliği gerçekten uygula."
           );
           continue;
         }
