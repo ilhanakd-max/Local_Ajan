@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isEmbeddingOnlyModel } from "./llm/modelProfiles.js";
 
 export function getConfigPath() {
   return process.env.LOKAL_AJAN_CONFIG || path.join(os.homedir(), ".config", "lokal-ajan", "config.toml");
@@ -71,10 +72,16 @@ export function loadConfig(customPath = null) {
     }
   }
 
+  if (data.default_model && isEmbeddingOnlyModel(data.default_model)) {
+    delete data.default_model;
+  }
+
   if (!data.default_model) {
     const state = loadState();
     const saved = state.model || state.last_model;
-    if (saved) data.default_model = saved;
+    if (saved && !isEmbeddingOnlyModel(saved)) {
+      data.default_model = saved;
+    }
   }
 
   return {

@@ -1,7 +1,8 @@
 import { stdin as input, stdout as output } from "node:process";
 import { parseArgs } from "node:util";
-import { loadConfig, saveState } from "./config.js";
+import { loadConfig, loadState, saveState } from "./config.js";
 import { listOllamaModels } from "./llm/ollamaClient.js";
+import { isEmbeddingOnlyModel } from "./llm/modelProfiles.js";
 import { AgentLoop } from "./agent/loop.js";
 import { saveSession, loadSession, listSessions } from "./agent/session.js";
 import os from "node:os";
@@ -56,7 +57,7 @@ REPL Komutları:
 `);
 }
 
-function buildModelChoices(config, ollamaModels, currentModel) {
+export function buildModelChoices(config, ollamaModels, currentModel) {
   const seen = new Set();
   const items = [];
   const pushItem = (value, tag = "") => {
@@ -69,16 +70,28 @@ function buildModelChoices(config, ollamaModels, currentModel) {
   };
 
   for (const m of ollamaModels) {
-    if (/(?:nomic-embed|embed-text|mxbai-embed|bge-)/i.test(m)) continue;
+    if (isEmbeddingOnlyModel(m)) continue;
     pushItem(m, "Ollama");
   }
   if (config.openrouter_api_key) pushItem("openrouter/free", "OpenRouter");
   if (config.groq_api_key) pushItem("groq/llama-3.3-70b-versatile", "Groq");
   if (config.ninerouter_api_key) pushItem("ninerouter/default", "NineRouter");
   if (config.nvidia_api_key) pushItem("nvidia/meta/llama-3.3-70b-instruct", "NVIDIA");
-  pushItem(currentModel, "Aktif");
+  if (!isEmbeddingOnlyModel(currentModel)) pushItem(currentModel, "Aktif");
 
   return items;
+}
+
+export function pickFallbackChatModel(ollamaModels = [], preferred = "qwen3:1.7b") {
+  const chatModels = ollamaModels.filter((m) => m && !isEmbeddingOnlyModel(m));
+  const cleanPreferred = isEmbeddingOnlyModel(preferred) ? "" : String(preferred || "").trim();
+  if (cleanPreferred && /^(groq|openrouter|ninerouter|nvidia)\//i.test(cleanPreferred)) {
+    return cleanPreferred;
+  }
+  if (cleanPreferred && (chatModels.includes(cleanPreferred) || chatModels.length === 0)) {
+    return cleanPreferred;
+  }
+  return chatModels[0] || cleanPreferred || "qwen3:1.7b";
 }
 
 async function openInteractiveModelSelector(agent, config, pauseReadline) {
@@ -301,7 +314,7 @@ async function handleSlashCommand(line, agent, config, pauseReadline) {
       return "HANDLED";
     }
     agent.history.messages = data.messages || [];
-    if (data.model) agent.setModel(data.model);
+    if (data.model && !isEmbeddingOnlyModel(data.model)) agent.setModel(data.model);
     console.log(ansi.green(`✓ Oturum yüklendi: ${arg} (${agent.history.getMessages().length} mesaj)`));
     return "HANDLED";
   }
@@ -318,6 +331,14 @@ async function handleSlashCommand(line, agent, config, pauseReadline) {
   }
   if (cmd === "/model") {
     if (arg) {
+      if (isEmbeddingOnlyModel(arg)) {
+        console.log(
+          ansi.red(
+            `✗ '${arg}' bir embedding (vektör) modelidir, sohbet/kodlama desteklemez. Lütfen bir sohbet modeli seçin (/model).`
+          )
+        );
+        return "HANDLED";
+      }
       agent.setModel(arg);
       saveState({ model: arg });
       console.log(ansi.green(`✓ Model değiştirildi: ${arg}`));
@@ -405,9 +426,37 @@ export async function main(argv = process.argv.slice(2)) {
   }
 
   const config = loadConfig();
-  const modelName = values.model || config.default_model;
   const host = values.host || config.ollama_host;
   const workdir = values.workdir || process.cwd();
+
+  const savedState = loadState();
+  const rawSavedModel = savedState.model || savedState.last_model || "";
+  let modelName = values.model || config.default_model;
+  const hadEmbeddingModel =
+    isEmbeddingOnlyModel(modelName) || (!values.model && isEmbeddingOnlyModel(rawSavedModel));
+
+  if (hadEmbeddingModel || (!values.model && !/^(groq|openrouter|ninerouter|nvidia)\//i.test(modelName))) {
+    const ollamaModels = await listOllamaModels(host);
+    const resolved = pickFallbackChatModel(ollamaModels, modelName);
+    if (hadEmbeddingModel) {
+      const badName = isEmbeddingOnlyModel(modelName) ? modelName : rawSavedModel;
+      console.log(
+        ansi.yellow(`⚠ '${badName}' bir embedding modeli olduğu için sohbet modeline geçildi: ${resolved}`)
+      );
+      saveState({ model: resolved });
+    } else if (resolved !== modelName) {
+      saveState({ model: resolved });
+    }
+    modelName = resolved;
+  }
+
+  let workerModel = values.worker || null;
+  if (workerModel && isEmbeddingOnlyModel(workerModel)) {
+    console.log(
+      ansi.yellow(`⚠ İşçi olarak embedding modeli ('${workerModel}') kullanılamaz; orkestratör devre dışı bırakıldı.`)
+    );
+    workerModel = null;
+  }
 
   const agent = new AgentLoop({
     modelName,
@@ -416,7 +465,7 @@ export async function main(argv = process.argv.slice(2)) {
     autoConfirm: values["auto-confirm"],
     maxSteps: config.max_steps,
     config,
-    workerModel: values.worker || null,
+    workerModel,
     ponytailMode: values.ponytail,
     nothinkMode: values.nothink,
   });
@@ -425,7 +474,7 @@ export async function main(argv = process.argv.slice(2)) {
     const data = loadSession(values.session);
     if (data && Array.isArray(data.messages)) {
       agent.history.messages = data.messages;
-      if (data.model) agent.setModel(data.model);
+      if (data.model && !isEmbeddingOnlyModel(data.model)) agent.setModel(data.model);
       console.log(ansi.green(`✓ Oturum yüklendi: ${values.session}`));
     }
   }

@@ -25,6 +25,13 @@ function extractSizeB(modelName) {
 
 const CLOUD_RE = /^(groq|openrouter|ninerouter|nvidia)\//i;
 
+const EMBEDDING_ONLY_RE =
+  /(?:^|[/:._-])(?:embed(?:ding|dings)?\d*|nomic-embed|mxbai-embed|all-minilm|snowflake-arctic-embed\d*|bge-(?:small|base|large|m3)|e5-(?:small|base|large|mistral)|gte-(?:small|base|large|qwen)|jina-embeddings|paraphrase-multilingual)(?:$|[/:._-])/i;
+
+export function isEmbeddingOnlyModel(modelName) {
+  return EMBEDDING_ONLY_RE.test(String(modelName || "").trim());
+}
+
 // Boyuta göre katman bilgisi ekler (mevcut alanlara dokunmaz):
 //   tiny                 : <=1.2B — kısa "tiny" prompt, çalışma alanı özeti, daha sıkı bağlam
 //   constrained_recovery : <=2.5B — bozuk araç çağrısında JSON-şemalı kısıtlı yeniden çözümleme

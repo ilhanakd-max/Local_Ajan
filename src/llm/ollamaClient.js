@@ -158,6 +158,11 @@ export async function* chatStreamOllama({
 
   if (!res.ok) {
     const text = await res.text().catch(() => "");
+    if (res.status === 400 && /does not support chat/i.test(text)) {
+      throw new Error(
+        `Ollama API hatası (400): Seçili model ('${model}') sohbet (chat) desteklemeyen bir embedding modelidir. Ctrl+P veya '/model' komutuyla bir kodlama/sohbet modeli seçin.`
+      );
+    }
     // Model "think" alanını desteklemiyorsa (400) alanı çıkarıp bir kez daha dene.
     if (res.status === 400 && "think" in payload && /think/i.test(text)) {
       delete payload.think;
