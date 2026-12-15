@@ -42,9 +42,20 @@ export async function* chatStreamOllama({
   keepAlive = null,
   timeoutMs = 0,
 }) {
+  const formattedMessages = (messages || []).map((m) => {
+    if (Array.isArray(m?.images) && m.images.length) {
+      return {
+        role: m.role,
+        content: m.content ?? "",
+        images: m.images.map((img) => (typeof img === "string" ? img : img.base64)).filter(Boolean),
+      };
+    }
+    return { role: m.role, content: m.content ?? "" };
+  });
+
   const payload = {
     model,
-    messages,
+    messages: formattedMessages,
     stream: true,
     options: {
       num_ctx: numCtx,

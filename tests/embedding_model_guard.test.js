@@ -45,7 +45,7 @@ test("buildModelChoices excludes embedding models even when currentModel is an e
     "qwen3-embedding:0.6b"
   );
   const values = choices.map((c) => c.value);
-  assert.deepEqual(values, ["qwen3:1.7b"]);
+  assert.deepEqual(values, ["qwen3:1.7b", "evren/deepseek-v4.1-flash"]);
 });
 
 test("pickFallbackChatModel skips embedding models and selects first installed chat model", () => {

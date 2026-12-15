@@ -22,26 +22,138 @@ export const ansi = {
   boldMagenta: wrap("1;35"),
   boldWhite: wrap("1;97"),
   bgDark: wrap("48;5;236"),
-  bgPanel: wrap("48;5;235"),
-  accentBlue: wrap("38;5;75"),
+  bgPanel: wrap("48;5;234"),
+  accentBlue: wrap("38;5;111"),
+  muted: wrap("38;5;245"),
   c256: (n) => wrap(`38;5;${n}`),
 };
 
+export function renderPanelRow(content = "", width = 78, { accent = null } = {}) {
+  const inner = Math.max(4, width - 1);
+  const clipped = truncateVisible(String(content ?? ""), inner);
+  const padded = padRightVisible(clipped, inner);
+  const barFn = accent || ansi.accentBlue;
+  if (!useColor) return `┃${padded}`;
+  const restored = padded.replace(/\x1b\[0m/g, "\x1b[0m\x1b[48;5;234m");
+  return `${barFn("┃")}\x1b[48;5;234m${restored}\x1b[0m`;
+}
+
+export function renderSessionHeader(title = "", width = 78) {
+  const clean = String(title || "Yeni Oturum").replace(/\s+/g, " ").trim();
+  const maxTitle = Math.max(12, Math.min(48, width - 8));
+  const clipped = clean.length > maxTitle ? `${clean.slice(0, maxTitle - 1)}…` : clean;
+  if (!useColor) return ` ${clipped}  +`;
+  return `\x1b[48;5;235m ${ansi.boldWhite(clipped)} \x1b[0m ${ansi.gray("+")}`;
+}
+
+export function renderUserMessageCard(text = "", width = 78, { accent = null } = {}) {
+  const innerTextWidth = Math.max(16, width - 5);
+  const lines = [];
+  for (const rawLine of String(text ?? "").split(/\r?\n/)) {
+    if (!rawLine) {
+      lines.push("");
+      continue;
+    }
+    const words = rawLine.split(/\s+/);
+    let cur = "";
+    for (const w of words) {
+      if (!cur) {
+        if (w.length <= innerTextWidth) {
+          cur = w;
+        } else {
+          for (let i = 0; i < w.length; i += innerTextWidth) {
+            lines.push(w.slice(i, i + innerTextWidth));
+          }
+        }
+      } else if (cur.length + 1 + w.length <= innerTextWidth) {
+        cur += ` ${w}`;
+      } else {
+        lines.push(cur);
+        if (w.length <= innerTextWidth) {
+          cur = w;
+        } else {
+          for (let i = 0; i < w.length; i += innerTextWidth) {
+            lines.push(w.slice(i, i + innerTextWidth));
+          }
+          cur = "";
+        }
+      }
+    }
+    if (cur) lines.push(cur);
+  }
+  if (!lines.length) lines.push("");
+
+  const out = [renderPanelRow("", width, { accent })];
+  for (const line of lines) {
+    out.push(renderPanelRow(`  ${ansi.white(line)}`, width, { accent }));
+  }
+  out.push(renderPanelRow("", width, { accent }));
+  return out.join("\n");
+}
+
+const ASSISTANT_TOKEN_RE =
+  /(`[^`\n]+`|"[^"\n]+"|\*\*[^*\n]+\*\*|\b[\w./-]+\.(?:txt|js|ts|tsx|jsx|py|json|md|html|css|toml|ya?ml|sh|sql|go|rs|java|c|cpp|h)\b)/g;
+
+export function colorizeAssistantText(text = "") {
+  const s = String(text ?? "");
+  if (!useColor || !s) return s;
+  return s
+    .split("\n")
+    .map((line) => {
+      if (/^\s*#{1,6}\s+/.test(line)) {
+        return ansi.boldCyan(line);
+      }
+      let out = "";
+      let last = 0;
+      ASSISTANT_TOKEN_RE.lastIndex = 0;
+      let m;
+      while ((m = ASSISTANT_TOKEN_RE.exec(line)) !== null) {
+        if (m.index > last) {
+          out += ansi.white(line.slice(last, m.index));
+        }
+        const tok = m[0];
+        if (tok.startsWith("`")) {
+          out += ansi.cyan(tok);
+        } else if (tok.startsWith('"')) {
+          out += ansi.yellow(tok);
+        } else if (tok.startsWith("**")) {
+          out += ansi.boldWhite(tok.slice(2, -2));
+        } else {
+          out += ansi.boldGreen(tok);
+        }
+        last = m.index + tok.length;
+      }
+      if (last < line.length) {
+        out += ansi.white(line.slice(last));
+      }
+      return out || line;
+    })
+    .join("\n");
+}
+
 export function renderLocAiLogo(termWidth = 78) {
   const rows = [
-    ["██       ██████   ██████ ", "  █████  ██"],
-    ["██      ██    ██ ██      ", " ██   ██ ██"],
-    ["██      ██    ██ ██      ", " ███████ ██"],
-    ["██      ██    ██ ██      ", " ██   ██ ██"],
-    ["███████  ██████   ██████ ", " ██   ██ ██"],
+    ["██       ", "██████   ", "██████    ", " █████  ", "██"],
+    ["██      ", "██    ██ ", "██        ", "██   ██ ", "▀▀"],
+    ["██      ", "██    ██ ", "██        ", "███████ ", "██"],
+    ["██      ", "██    ██ ", "██        ", "██   ██ ", "██"],
+    ["███████  ", "██████   ", "██████    ", "██   ██ ", "██"],
   ];
-  const rawLen = rows[0][0].length + rows[0][1].length;
-  const leftPad = " ".repeat(Math.max(2, Math.floor((termWidth - rawLen) / 2)));
+  const gradients = [
+    [45, 39, 33, 27, 26],     // L: mavi
+    [45, 39, 33, 27, 26],     // o: mavi
+    [45, 39, 33, 27, 26],     // c: mavi
+    [214, 208, 202, 166, 166],// A: turuncu
+    [214, 208, 202, 166, 166],// i: turuncu
+  ];
+  const rawLen = rows[0].reduce((acc, part) => acc + part.length, 0);
+  const leftPad = " ".repeat(Math.max(0, Math.floor((termWidth - rawLen) / 2)));
 
-  return rows.map(([locPart, aiPart], idx) => {
-    const locColor = idx < 3 ? ansi.c256(45) : ansi.c256(31);
-    const aiColor = idx < 3 ? ansi.c256(214) : ansi.c256(172);
-    return `${leftPad}${locColor(locPart)}${aiColor(aiPart)}`;
+  return rows.map((parts, rowIdx) => {
+    const colored = parts
+      .map((part, colIdx) => ansi.c256(gradients[colIdx][rowIdx])(part))
+      .join("");
+    return `${leftPad}${colored}`;
   });
 }
 

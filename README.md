@@ -16,9 +16,11 @@
 
 ![LocAi Node.js CLI Preview](assets/nodejs_cli_preview.png)
 
-**LocAi v0.5.0-js**, harici npm bağımlılığı olmadan saf **Node.js 22+ (ESM)** ile çalışan, özellikle **0.6B–4B** arası küçük yerel modellerin gerçek projelerde güvenle kod yazabilmesi, dosya okuyabilmesi ve komut çalıştırabilmesi için tasarlanmış terminal tabanlı bir yapay zeka kodlama ajanıdır.
+![LocAi Active Agent Preview](assets/locai_agent_preview.png)
 
-📦 **Version:** `0.5.0-js` • 📝 **Changelog:** [CHANGES_qwen3.md](CHANGES_qwen3.md) • 📦 **Kurulum:** [INSTALL.md](INSTALL.md)
+**LocAi v0.6.0-js**, harici npm bağımlılığı olmadan saf **Node.js 22+ (ESM)** ile çalışan, özellikle **0.6B–4B** arası küçük yerel modellerin gerçek projelerde güvenle kod yazabilmesi, dosya okuyabilmesi ve komut çalıştırabilmesi için tasarlanmış terminal tabanlı bir yapay zeka kodlama ajanıdır.
+
+📦 **Version:** `0.6.0-js` • 📝 **Changelog:** [CHANGES_qwen3.md](CHANGES_qwen3.md) • 📦 **Kurulum:** [INSTALL.md](INSTALL.md)
 
 [🇹🇷 Türkçe Kılavuz](#türkçe-kılavuz) • [🇬🇧 English Guide](#english-guide) • [📦 Kurulum / Install](INSTALL.md) • [🤝 Katkı / Contribute](CONTRIBUTING.md)
 
@@ -28,7 +30,12 @@
 
 <h2 id="türkçe-kılavuz">🇹🇷 Türkçe Kılavuz</h2>
 
-### ✨ Neden LocAi (Node.js v0.5.0-js)?
+### ✨ Neden LocAi (Node.js v0.6.0-js)?
+
+- **OpenCode Tarzı Tam Ekran TUI**: Alternatif ekran tamponu (`\x1b[?1049h`), mavi/turuncu geometrik `LocAi` logosu, pencere boyutuna göre tam ekrana yayılan duyarlı giriş kartı ve renkli araç/yanıt çıktıları.
+- **Otomatik Bağlam Sıfırlama (Auto-Rollover & Checkpoint)**: Küçük modellerde bağlam dolduğunda ilerlemeyi `.locai/checkpoint.json` dosyasına kaydeder, tokenleri sıfırlar ve görev bitene kadar kaldığı yerden devam eder (`/autorollover`, `/resume`, `--no-auto-rollover`).
+- **Panodan Görsel Yapıştırma (`Ctrl+V`) & Vision Desteği**: Kopyalanan ekran görüntülerini veya sürükle-bırak görsel dosyalarını (`[Image #1 ~KB]`) görsel destekli modellere (`evren/deepseek-v4.1-flash`, `qwen3-vl`, `gemma3`, `llava`) doğrudan gönderir.
+- **EVREN & Hibrit Sağlayıcı Desteği (`Ctrl+P`)**: Yerel **Ollama** modelleri ile **EVREN** (`evren/deepseek-v4.1-flash` — ilk kullanımda API anahtarı ister ve `config.toml`'a kaydeder), **OpenRouter**, **Groq**, **NVIDIA NIM** ve **NineRouter** arasında anında geçiş.
 
 - **Sıfır Bağımlılık, Anında Kurulum**: Saf Node.js 22+ ESM mimarisi (`npm link` ile saniyeler içinde `locai` komutu hazır).
 - **OpenCode Tarzı Yapıştırma (Bracketed Paste)**: Çok satırlı veya uzun metinleri terminale yapıştırdığınızda satır sonlarında erken gönderim yapmaz; `[Pasted #1 ~N lines]` pill'i olarak gösterir ve gönderimde tam metne açar.
@@ -70,6 +77,10 @@ locai
 | Komut / Kısayol | Açıklama |
 |---|---|
 | `Ctrl+P` | Ok tuşlarıyla interaktif model seçici |
+| `Shift+Tab` | Standart / ponytail minimalist mod arasında geçiş |
+| `Ctrl+V` | Panodaki görüntüyü prompt'a yapıştır (Vision modelleri) |
+| `/autorollover [on\|off]` | Otomatik bağlam sıfırlama ve devam etmeyi aç/kapat |
+| `/resume` | Son kaydedilen checkpoint'ten devam et |
 | `/model [ad]` | Model listesi veya doğrudan model değiştirme |
 | `/log` / `/log clear` | Küçük model çalışma günlüğünü görüntüle / temizle |
 | `/memory` / `/semantic` | Nomic semantik bellek durumu, indeksleme (`index`/`rebuild`) ve arama (`search`) |
@@ -90,8 +101,8 @@ locai
 
 <h2 id="english-guide">🇬🇧 English Guide</h2>
 
-### 🎯 What is LocAi v0.5.0-js?
-LocAi is a **zero-dependency Node.js (ESM)** local AI coding agent engineered specifically to make small local LLMs (`0.6B–4B`) reliable on real codebases.
+### 🎯 What is LocAi v0.6.0-js?
+LocAi is a **zero-dependency Node.js (ESM)** local AI coding agent engineered specifically to make small local LLMs (`0.6B–4B`) reliable on real codebases — now featuring an OpenCode-style full-screen TUI, Auto-Rollover checkpointing, `Ctrl+V` clipboard image paste (Vision), and EVREN (`evren/deepseek-v4.1-flash`) support.
 
 ### ⚡ Quick Start
 
@@ -112,7 +123,7 @@ locai
 - **Dynamic Ollama `num_ctx` Auto-Scaling**: Automatically scales context (`4K → 8K / 16K / 32K`) based on workspace size and prompt load.
 - **Interactive Orchestrator (`Ctrl+P`) & `/nothink` Mode**: Start/Cancel Brain + Worker 2-step selection from `Ctrl+P`, and toggle `<think>` suppression with `/nothink` or `--nothink`.
 - **Tool-Call Repair & Guards**: Handles malformed XML/JSON tool tags, tool/arg aliases (`src/agent/repair.js`), closest-line hints on failed `edit_file`, `keepTail` shell output truncation, hallucinated write/edit nudges, and `RepetitionLoopGuard`.
-- **Tests**: Run `npm test` (39 unit tests via Node's built-in `node --test` runner).
+- **Tests**: Run `npm test` (90 unit tests via Node's built-in `node --test` runner).
 
 ---
 

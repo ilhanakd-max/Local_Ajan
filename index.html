@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LocAi v0.5.0-js — Small Models. Real Agents.</title>
-  <meta name="description" content="Zero-dependency Node.js local AI coding agent. Supports Ollama, Qwen3, OpenRouter, and Groq with OpenCode-style paste and WorkLog memory." />
+  <title>LocAi v0.6.0-js — Small Models. Real Agents.</title>
+  <meta name="description" content="Zero-dependency Node.js local AI coding agent with OpenCode-style TUI, Auto-Rollover checkpointing, Vision image paste, and EVREN/Ollama/OpenRouter/Groq support." />
   <link rel="icon" type="image/png" href="assets/locai-icon.png" />
   <style>
     :root {
@@ -172,7 +172,7 @@
     <div class="container nav">
       <div class="brand">
         <img src="assets/locai-icon.png" alt="LocAi" />
-        <span>LocAi <span style="color:var(--cyan);font-size:0.85rem;">v0.5.0-js</span></span>
+        <span>LocAi <span style="color:var(--cyan);font-size:0.85rem;">v0.6.0-js</span></span>
       </div>
       <div class="nav-right">
         <nav class="nav-links">
@@ -194,15 +194,16 @@
       <div class="badge" data-i18n="badge">⚡ Pure Node.js 22+ ESM • Zero External Dependencies</div>
       <h1 data-i18n-html="hero_title">Small Local Models.<br />Real Coding Agents.</h1>
       <p class="subtitle" data-i18n="hero_subtitle">
-        LocAi v0.5.0-js is a lightweight local AI terminal coding agent supporting Ollama, OpenRouter, Groq, and NVIDIA NIM —
-        built with OpenCode-style paste, drag-and-drop file attachment, PDF reading, and persistent WorkLog memory.
+        LocAi v0.6.0-js is a lightweight local AI terminal coding agent supporting Ollama, EVREN (DeepSeek V4.1 Flash), OpenRouter, Groq, and NVIDIA NIM —
+        built with OpenCode-style full-screen TUI, Auto-Rollover checkpointing, clipboard image paste (Vision), and persistent WorkLog memory.
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="#install" data-i18n="cta_install">Quick Install (30s)</a>
-        <a class="btn" href="https://github.com/ilhanakd-max/Local_Ajan/releases/tag/v0.5.0-js" target="_blank" rel="noopener" data-i18n="cta_release">Release v0.5.0-js</a>
+        <a class="btn" href="https://github.com/ilhanakd-max/Local_Ajan/releases/tag/v0.6.0-js" target="_blank" rel="noopener" data-i18n="cta_release">Release v0.6.0-js</a>
         <a class="btn" href="https://github.com/ilhanakd-max/Local_Ajan" target="_blank" rel="noopener" data-i18n="cta_github">GitHub Repo</a>
       </div>
       <img id="hero-img" class="hero-img" src="assets/nodejs_cli_preview_en.png" alt="LocAi Node.js CLI Preview" />
+      <img id="agent-img" class="hero-img" src="assets/locai_agent_preview_en.png" alt="LocAi Active Agent Session Preview" style="margin-top:22px;" />
     </section>
 
     <section id="demo">
@@ -224,28 +225,28 @@
       <p class="section-desc" data-i18n="feat_desc">Engineered so small local models (0.6B–4B) can work reliably on real projects.</p>
       <div class="grid">
         <div class="card">
-          <h3 data-i18n="f1_title">📋 OpenCode-Style Paste</h3>
-          <p data-i18n-html="f1_desc">Multi-line or long pastes never auto-submit on newlines; they collapse into a <code>[Pasted #1 ~N lines]</code> pill and expand cleanly on Enter.</p>
+          <h3 data-i18n="f1_title">🎨 OpenCode-Style Full-Screen TUI</h3>
+          <p data-i18n-html="f1_desc">Alternate-screen terminal UI with blue/orange <code>LocAi</code> logo, responsive full-width input card, colored tool/response output, and <code>[Pasted #1 ~N lines]</code> pills.</p>
         </div>
         <div class="card">
-          <h3 data-i18n="f2_title">🧠 Persistent WorkLog Memory</h3>
-          <p data-i18n-html="f2_desc">Saves every goal and tool step to <code>.locai/worklog.jsonl</code> inside your project folder and auto-injects it when context gets pruned.</p>
+          <h3 data-i18n="f2_title">🔄 Auto-Rollover Checkpoint &amp; Resume</h3>
+          <p data-i18n-html="f2_desc">Saves progress to <code>.locai/checkpoint.json</code> when small-model context fills up, resets tokens cleanly, and resumes until completion (<code>/autorollover</code>, <code>/resume</code>).</p>
         </div>
         <div class="card">
-          <h3 data-i18n="f3_title">📎 Drag-and-Drop & PDF Support</h3>
-          <p data-i18n-html="f3_desc">Drop any local file path into the prompt to auto-attach its contents. <code>.pdf</code> files are extracted automatically via <code>pdftotext</code>.</p>
+          <h3 data-i18n="f3_title">🖼️ Clipboard Image Paste &amp; Vision</h3>
+          <p data-i18n-html="f3_desc">Paste screenshots directly with <code>Ctrl+V</code> or drop image paths for vision-capable models (<code>evren/deepseek-v4.1-flash</code>, <code>qwen3-vl</code>, <code>gemma3</code>), plus PDF/Excel reading.</p>
         </div>
         <div class="card">
-          <h3 data-i18n="f4_title">🛠️ Tool Repair & Sandbox</h3>
-          <p data-i18n-html="f4_desc">Repairs malformed XML/JSON tool calls (<code>repair.js</code>), enforces workspace sandboxing, and shows closest lines when <code>edit_file</code> misses.</p>
+          <h3 data-i18n="f4_title">🛠️ Tool Repair, Auto-Verify &amp; Sandbox</h3>
+          <p data-i18n-html="f4_desc">Repairs malformed XML/JSON tool calls (<code>repair.js</code>), syntax-checks written files, enforces workspace sandboxing, and shows closest lines on <code>edit_file</code> misses.</p>
         </div>
         <div class="card">
-          <h3 data-i18n="f5_title">⚡ Auto-Confirm & Smooth REPL</h3>
-          <p data-i18n-html="f5_desc">Auto-approves tool actions by default (disable with <code>--no-auto-confirm</code>), waits for your next command after completion, and exits cleanly with <code>/exit</code>.</p>
+          <h3 data-i18n="f5_title">🧠 Persistent WorkLog &amp; Nomic Memory</h3>
+          <p data-i18n-html="f5_desc">Saves every goal and tool step to <code>.locai/worklog.jsonl</code> and indexes your codebase locally with Nomic Embed V2 MoE (<code>/memory</code>, <code>/semantic</code>).</p>
         </div>
         <div class="card">
-          <h3 data-i18n="f6_title">🔀 Ctrl+P Model Selector</h3>
-          <p data-i18n="f6_desc">Switch seamlessly between local Ollama models and OpenRouter, Groq, NVIDIA NIM, or NineRouter using arrow keys.</p>
+          <h3 data-i18n="f6_title">🔀 EVREN &amp; Hybrid Model Selector</h3>
+          <p data-i18n="f6_desc">Switch with Ctrl+P between local Ollama models and EVREN (DeepSeek V4.1 Flash with first-use API prompt), OpenRouter, Groq, NVIDIA NIM, or NineRouter.</p>
         </div>
       </div>
     </section>
@@ -285,6 +286,10 @@ locai</pre>
         </thead>
         <tbody>
           <tr><td><code>Ctrl+P</code></td><td data-i18n="c_ctrlp">Open interactive arrow-key model selector</td></tr>
+          <tr><td><code>Shift+Tab</code></td><td data-i18n="c_shifttab">Toggle standard / ponytail minimalist mode</td></tr>
+          <tr><td><code>Ctrl+V</code></td><td data-i18n="c_ctrlv">Paste clipboard image into prompt (Vision models)</td></tr>
+          <tr><td><code>/autorollover [on|off]</code></td><td data-i18n="c_rollover">Toggle automatic context checkpoint &amp; reset</td></tr>
+          <tr><td><code>/resume</code></td><td data-i18n="c_resume">Resume from last saved checkpoint</td></tr>
           <tr><td><code>/model [name]</code></td><td data-i18n="c_model">Switch active model or list available models</td></tr>
           <tr><td><code>/log</code> / <code>/log clear</code></td><td data-i18n-html="c_log">View or clear project work log (<code>.locai/worklog.jsonl</code>)</td></tr>
           <tr><td><code>/ponytail</code></td><td data-i18n="c_ponytail">Toggle minimalist coding mode (zero over-engineering)</td></tr>
@@ -297,7 +302,7 @@ locai</pre>
 
   <footer>
     <div class="container">
-      <span data-i18n="footer_text">LocAi v0.5.0-js • MIT License •</span>
+      <span data-i18n="footer_text">LocAi v0.6.0-js • MIT License •</span>
       <a href="https://github.com/ilhanakd-max/Local_Ajan" target="_blank" rel="noopener">GitHub</a>
     </div>
   </footer>
@@ -305,33 +310,33 @@ locai</pre>
   <script>
     const I18N = {
       en: {
-        _title: "LocAi v0.5.0-js — Small Models. Real Agents.",
+        _title: "LocAi v0.6.0-js — Small Models. Real Agents.",
         nav_features: "Features",
         nav_install: "Install",
         nav_usage: "Usage",
         badge: "⚡ Pure Node.js 22+ ESM • Zero External Dependencies",
         hero_title: "Small Local Models.<br />Real Coding Agents.",
         hero_subtitle:
-          "LocAi v0.5.0-js is a lightweight local AI terminal coding agent supporting Ollama, OpenRouter, Groq, and NVIDIA NIM — built with OpenCode-style paste, drag-and-drop file attachment, PDF reading, and persistent WorkLog memory.",
+          "LocAi v0.6.0-js is a lightweight local AI terminal coding agent supporting Ollama, EVREN (DeepSeek V4.1 Flash), OpenRouter, Groq, and NVIDIA NIM — built with OpenCode-style full-screen TUI, Auto-Rollover checkpointing, clipboard image paste (Vision), and persistent WorkLog memory.",
         cta_install: "Quick Install (30s)",
-        cta_release: "Release v0.5.0-js",
+        cta_release: "Release v0.6.0-js",
         cta_github: "GitHub Repo",
         demo_title: "Video Walkthrough",
         demo_desc: "Watch installation, OpenCode-style paste, Nomic semantic memory, and Orchestrator mode in action (English voiceover, Turkish subtitles).",
         feat_title: "Key Features",
         feat_desc: "Engineered so small local models (0.6B–4B) can work reliably on real projects.",
-        f1_title: "📋 OpenCode-Style Paste",
-        f1_desc: "Multi-line or long pastes never auto-submit on newlines; they collapse into a <code>[Pasted #1 ~N lines]</code> pill and expand cleanly on Enter.",
-        f2_title: "🧠 Persistent WorkLog Memory",
-        f2_desc: "Saves every goal and tool step to <code>.locai/worklog.jsonl</code> inside your project folder and auto-injects it when context gets pruned.",
-        f3_title: "📎 Drag-and-Drop & PDF Support",
-        f3_desc: "Drop any local file path into the prompt to auto-attach its contents. <code>.pdf</code> files are extracted automatically via <code>pdftotext</code>.",
-        f4_title: "🛠️ Tool Repair & Sandbox",
-        f4_desc: "Repairs malformed XML/JSON tool calls (<code>repair.js</code>), enforces workspace sandboxing, and shows closest lines when <code>edit_file</code> misses.",
-        f5_title: "⚡ Auto-Confirm & Smooth REPL",
-        f5_desc: "Auto-approves tool actions by default (disable with <code>--no-auto-confirm</code>), waits for your next command after completion, and exits cleanly with <code>/exit</code>.",
-        f6_title: "🔀 Ctrl+P Model Selector",
-        f6_desc: "Switch seamlessly between local Ollama models and OpenRouter, Groq, NVIDIA NIM, or NineRouter using arrow keys.",
+        f1_title: "🎨 OpenCode-Style Full-Screen TUI",
+        f1_desc: "Alternate-screen terminal UI with blue/orange <code>LocAi</code> logo, responsive full-width input card, colored tool/response output, and <code>[Pasted #1 ~N lines]</code> pills.",
+        f2_title: "🔄 Auto-Rollover Checkpoint & Resume",
+        f2_desc: "Saves progress to <code>.locai/checkpoint.json</code> when small-model context fills up, resets tokens cleanly, and resumes until completion (<code>/autorollover</code>, <code>/resume</code>).",
+        f3_title: "🖼️ Clipboard Image Paste & Vision",
+        f3_desc: "Paste screenshots directly with <code>Ctrl+V</code> or drop image paths for vision-capable models (<code>evren/deepseek-v4.1-flash</code>, <code>qwen3-vl</code>, <code>gemma3</code>), plus PDF/Excel reading.",
+        f4_title: "🛠️ Tool Repair, Auto-Verify & Sandbox",
+        f4_desc: "Repairs malformed XML/JSON tool calls (<code>repair.js</code>), syntax-checks written files, enforces workspace sandboxing, and shows closest lines on <code>edit_file</code> misses.",
+        f5_title: "🧠 Persistent WorkLog & Nomic Memory",
+        f5_desc: "Saves every goal and tool step to <code>.locai/worklog.jsonl</code> and indexes your codebase locally with Nomic Embed V2 MoE (<code>/memory</code>, <code>/semantic</code>).",
+        f6_title: "🔀 EVREN & Hybrid Model Selector",
+        f6_desc: "Switch with Ctrl+P between local Ollama models and EVREN (DeepSeek V4.1 Flash with first-use API prompt), OpenRouter, Groq, NVIDIA NIM, or NineRouter.",
         inst_title: "Installation",
         inst_desc: "Make sure <strong>Node.js 22+</strong> is installed first (<code>node -v</code>). If not, install it below and link the CLI.",
         install_code: `<span class="code-comment"># 0. Install Node.js 22+ first if not already installed:</span>
@@ -356,43 +361,48 @@ locai`,
         th_cmd: "Command / Shortcut",
         th_desc: "Description",
         c_ctrlp: "Open interactive arrow-key model selector",
+        c_shifttab: "Toggle standard / ponytail minimalist mode",
+        c_ctrlv: "Paste clipboard image into prompt (Vision models)",
+        c_rollover: "Toggle automatic context checkpoint & reset",
+        c_resume: "Resume from last saved checkpoint",
         c_model: "Switch active model or list available models",
         c_log: "View or clear project work log (<code>.locai/worklog.jsonl</code>)",
         c_ponytail: "Toggle minimalist coding mode (zero over-engineering)",
         c_session: "Save or restore conversation sessions",
         c_exit: "Exit the CLI cleanly",
-        footer_text: "LocAi v0.5.0-js • MIT License •",
+        footer_text: "LocAi v0.6.0-js • MIT License •",
         hero_img: "assets/nodejs_cli_preview_en.png",
+        agent_img: "assets/locai_agent_preview_en.png",
         flow_img: "assets/nodejs_setup_flow_en.png",
       },
       tr: {
-        _title: "LocAi v0.5.0-js — Küçük Modeller. Gerçek Ajanlar.",
+        _title: "LocAi v0.6.0-js — Küçük Modeller. Gerçek Ajanlar.",
         nav_features: "Özellikler",
         nav_install: "Kurulum",
         nav_usage: "Kullanım",
         badge: "⚡ Saf Node.js 22+ ESM • Sıfır Harici Bağımlılık",
         hero_title: "Küçük Yerel Modeller.<br />Gerçek Kodlama Ajanları.",
         hero_subtitle:
-          "LocAi v0.5.0-js; Ollama, OpenRouter, Groq ve NVIDIA NIM modelleriyle çalışan, OpenCode tarzı yapıştırma, otomatik dosya ekleme, PDF okuma ve WorkLog hafızasına sahip hafif yerel AI terminal ajanıdır.",
+          "LocAi v0.6.0-js; Ollama, EVREN (DeepSeek V4.1 Flash), OpenRouter, Groq ve NVIDIA NIM modelleriyle çalışan, OpenCode tarzı tam ekran TUI, otomatik bağlam sıfırlama (Auto-Rollover), panodan görsel yapıştırma (Vision) ve WorkLog hafızasına sahip yerel AI terminal ajanıdır.",
         cta_install: "Hemen Kur (30 sn)",
-        cta_release: "Sürüm v0.5.0-js",
+        cta_release: "Sürüm v0.6.0-js",
         cta_github: "GitHub Reposu",
         demo_title: "Tanıtım Videosu",
         demo_desc: "Kurulum, OpenCode tarzı yapıştırma, Nomic semantik bellek ve Orkestratör modunu izleyin (İngilizce seslendirme, Türkçe altyazılı).",
         feat_title: "Öne Çıkan Özellikler",
         feat_desc: "Küçük modellerin (0.6B–4B) gerçek projelerde hata yapmadan çalışması için tasarlandı.",
-        f1_title: "📋 OpenCode Tarzı Yapıştırma",
-        f1_desc: "Çok satırlı metinleri terminale yapıştırdığınızda erken gönderim yapmaz; <code>[Pasted #1 ~N lines]</code> pill'i olarak gösterir ve Enter'da tam metne açar.",
-        f2_title: "🧠 Kalıcı Çalışma Günlüğü (WorkLog)",
-        f2_desc: "Her görev ve araç adımını proje klasöründeki <code>.locai/worklog.jsonl</code> dosyasına kaydeder; bağlam kırpıldığında otomatik hatırlatır.",
-        f3_title: "📎 Sürükle-Bırak & PDF Desteği",
-        f3_desc: "Terminale bıraktığınız dosya yollarını otomatik okuyup bağlama ekler. <code>.pdf</code> dosyaları <code>pdftotext</code> ile doğrudan metne çevrilir.",
-        f4_title: "🛠️ Araç Onarımı & Güvenlik",
-        f4_desc: "Bozuk XML/JSON araç çağrılarını onarır (<code>repair.js</code>), çalışma dizini sandbox'ı uygular, <code>edit_file</code> hatalarında en yakın satırları gösterir.",
-        f5_title: "⚡ Otomatik Onay & Akıcı REPL",
-        f5_desc: "Varsayılan otomatik onay ile kesintisiz çalışır (<code>--no-auto-confirm</code> ile kapatılabilir), işlem bitince yeni komut bekler ve <code>/exit</code> ile temiz şekilde kapanır.",
-        f6_title: "🔀 Ctrl+P Model Seçici",
-        f6_desc: "Ollama yerel modelleri ile OpenRouter, Groq, NVIDIA NIM ve NineRouter bulut modelleri arasında ok tuşlarıyla anında geçiş yapın.",
+        f1_title: "🎨 OpenCode Tarzı Tam Ekran TUI",
+        f1_desc: "Mavi/turuncu <code>LocAi</code> logosu, tam ekrana yayılan duyarlı giriş kartı, renkli araç/yanıt çıktıları ve <code>[Pasted #1 ~N lines]</code> yapıştırma desteği.",
+        f2_title: "🔄 Otomatik Bağlam Sıfırlama (Auto-Rollover)",
+        f2_desc: "Küçük modellerde bağlam dolduğunda ilerlemeyi <code>.locai/checkpoint.json</code> dosyasına kaydeder, tokenleri sıfırlar ve kaldığı yerden devam eder (<code>/autorollover</code>, <code>/resume</code>).",
+        f3_title: "🖼️ Panodan Görsel Yapıştırma & Vision",
+        f3_desc: "<code>Ctrl+V</code> ile kopyalanan ekran görüntülerini veya görsel dosyalarını doğrudan yapıştırın (<code>evren/deepseek-v4.1-flash</code>, <code>qwen3-vl</code>, <code>gemma3</code>); PDF/Excel desteği dahil.",
+        f4_title: "🛠️ Araç Onarımı, Doğrulama & Sandbox",
+        f4_desc: "Bozuk XML/JSON araç çağrılarını onarır (<code>repair.js</code>), yazılan dosyaları sözdizimi kontrolünden geçirir, çalışma dizini sandbox'ı uygular.",
+        f5_title: "🧠 Kalıcı WorkLog & Nomic Bellek",
+        f5_desc: "Her görev ve araç adımını <code>.locai/worklog.jsonl</code> dosyasına kaydeder; Nomic Embed V2 MoE ile kod tabanını yerelde indeksler (<code>/memory</code>, <code>/semantic</code>).",
+        f6_title: "🔀 EVREN & Hibrit Model Seçici",
+        f6_desc: "Ctrl+P ile Ollama yerel modelleri ve EVREN (ilk kullanımda API anahtarı isteyen DeepSeek V4.1 Flash), OpenRouter, Groq, NVIDIA NIM arasında geçiş yapın.",
         inst_title: "Nasıl Kurulur?",
         inst_desc: "Önce sisteminizde <strong>Node.js 22+</strong> kurulu olmalıdır (<code>node -v</code>). Yoksa aşağıdaki adımla kurup devam edebilirsiniz.",
         install_code: `<span class="code-comment"># 0. Sisteminizde Node.js 22+ yoksa önce kurun:</span>
@@ -417,13 +427,18 @@ locai`,
         th_cmd: "Komut / Kısayol",
         th_desc: "Açıklama",
         c_ctrlp: "İnteraktif ok tuşlu model seçiciyi açar",
+        c_shifttab: "Standart / ponytail minimalist mod arasında geçiş yapar",
+        c_ctrlv: "Panodaki görüntüyü prompt'a yapıştırır (Vision modelleri)",
+        c_rollover: "Otomatik bağlam sıfırlama ve devam etmeyi açar/kapatır",
+        c_resume: "Son kaydedilen checkpoint'ten devam eder",
         c_model: "Aktif modeli değiştirir veya kullanılabilir modelleri listeler",
         c_log: "Proje içi çalışma günlüğünü (<code>.locai/worklog.jsonl</code>) gösterir veya temizler",
         c_ponytail: "Minimalist kodlama modunu (sıfır aşırı mühendislik) açar/kapatır",
         c_session: "Oturumu kaydeder veya geri yükler",
         c_exit: "Uygulamadan temiz şekilde çıkış yapar",
-        footer_text: "LocAi v0.5.0-js • MIT Lisansı •",
+        footer_text: "LocAi v0.6.0-js • MIT Lisansı •",
         hero_img: "assets/nodejs_cli_preview.png",
+        agent_img: "assets/locai_agent_preview.png",
         flow_img: "assets/nodejs_setup_flow.png",
       },
     };
@@ -444,6 +459,8 @@ locai`,
       if (pre && dict.install_code) pre.innerHTML = dict.install_code;
       const heroImg = document.getElementById("hero-img");
       if (heroImg && dict.hero_img) heroImg.src = dict.hero_img;
+      const agentImg = document.getElementById("agent-img");
+      if (agentImg && dict.agent_img) agentImg.src = dict.agent_img;
       const flowImg = document.getElementById("flow-img");
       if (flowImg && dict.flow_img) flowImg.src = dict.flow_img;
       document.querySelectorAll(".lang-btn").forEach((btn) => {

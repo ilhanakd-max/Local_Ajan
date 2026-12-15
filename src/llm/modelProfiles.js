@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const PROFILES = [
+  { name_pattern: /^evren\//i, num_ctx: 32768, temperature: 0.1, native_tool_call: true, prompt_level: "standard", max_tool_output: 30000, supports_think_control: false, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 2 },
   { name_pattern: /^groq\//i, num_ctx: 32768, temperature: 0.1, native_tool_call: true, prompt_level: "standard", max_tool_output: 30000, supports_think_control: false, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 2 },
   { name_pattern: /^openrouter\//i, num_ctx: 32768, temperature: 0.1, native_tool_call: true, prompt_level: "standard", max_tool_output: 30000, supports_think_control: false, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 2 },
   { name_pattern: /^ninerouter\//i, num_ctx: 8192, temperature: 0.1, native_tool_call: true, prompt_level: "standard", max_tool_output: 15000, supports_think_control: false, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 2 },
@@ -23,13 +24,23 @@ function extractSizeB(modelName) {
   return m ? Number(m[1]) : null;
 }
 
-const CLOUD_RE = /^(groq|openrouter|ninerouter|nvidia)\//i;
+const CLOUD_RE = /^(groq|openrouter|ninerouter|nvidia|evren)\//i;
 
 const EMBEDDING_ONLY_RE =
   /(?:^|[/:._-])(?:embed(?:ding|dings)?\d*|nomic-embed|mxbai-embed|all-minilm|snowflake-arctic-embed\d*|bge-(?:small|base|large|m3)|e5-(?:small|base|large|mistral)|gte-(?:small|base|large|qwen)|jina-embeddings|paraphrase-multilingual)(?:$|[/:._-])/i;
 
 export function isEmbeddingOnlyModel(modelName) {
   return EMBEDDING_ONLY_RE.test(String(modelName || "").trim());
+}
+
+const VISION_RE =
+  /(?:vl\b|vision|llava|bakllava|moondream|minicpm-v|cogvlm|gemma[-_.: ]?(?:3|4)|deepseek-v4\.1-flash|mimo-v2\.6|qwen3\.8|pixtral|gpt-4o|gpt-4\.1|claude-|gemini-)/i;
+
+export function supportsVision(modelName) {
+  const name = String(modelName || "").trim();
+  if (!name || isEmbeddingOnlyModel(name)) return false;
+  if (/^openrouter\//i.test(name)) return true;
+  return VISION_RE.test(name);
 }
 
 // Boyuta göre katman bilgisi ekler (mevcut alanlara dokunmaz):
@@ -85,7 +96,10 @@ function baseProfileForModel(modelName) {
 }
 
 export function getProfileForModel(modelName) {
-  return applyTier(baseProfileForModel(String(modelName || "")), modelName);
+  const name = String(modelName || "");
+  const out = applyTier(baseProfileForModel(name), name);
+  out.supports_vision = supportsVision(name);
+  return out;
 }
 
 const SKIP_DIRS = new Set([
@@ -150,7 +164,7 @@ export function resolveDynamicNumCtx({
   messagesChars = 0,
   reserveRatio = 0.35,
 } = {}) {
-  if (/^(groq|openrouter|ninerouter|nvidia)\//i.test(String(modelName || ""))) {
+  if (CLOUD_RE.test(String(modelName || ""))) {
     return baseNumCtx;
   }
 

@@ -78,7 +78,15 @@ export function compactMessage(msg) {
 export function compactOldMessages(messages, keepRecent = 4) {
   if (!messages || messages.length <= keepRecent) return messages;
   const cut = messages.length - keepRecent;
-  return messages.map((m, i) => (i < cut ? compactMessage(m) : m));
+  return messages.map((m, i) => {
+    if (i >= cut) return m;
+    const compacted = compactMessage(m);
+    if (compacted.images) {
+      const { images: _dropped, ...rest } = compacted;
+      return rest;
+    }
+    return compacted;
+  });
 }
 
 export function prepareContext(

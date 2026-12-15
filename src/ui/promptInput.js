@@ -1,6 +1,11 @@
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
-import { ansi, stripAnsi } from "./ansi.js";
+import { ansi, renderPanelRow, stripAnsi, truncateVisible } from "./ansi.js";
+import {
+  formatImageToken,
+  readClipboardImage,
+  readImageFileAsAttachment,
+} from "./clipboardImage.js";
 
 const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";
@@ -31,30 +36,89 @@ export function expandPastes(buffer, pastes) {
   return out;
 }
 
-function findTokenEndingAt(buffer, cursor, pastes) {
+function findTokenEndingAt(buffer, cursor, pastes, images = null) {
   for (const token of pastes.keys()) {
     if (cursor >= token.length && buffer.slice(cursor - token.length, cursor) === token) {
       return token;
     }
   }
-  return null;
-}
-
-function findTokenStartingAt(buffer, cursor, pastes) {
-  for (const token of pastes.keys()) {
-    if (buffer.slice(cursor, cursor + token.length) === token) {
-      return token;
+  if (images) {
+    for (const token of images.keys()) {
+      if (cursor >= token.length && buffer.slice(cursor - token.length, cursor) === token) {
+        return token;
+      }
     }
   }
   return null;
 }
 
-function renderBufferWithPills(buffer, pastes) {
-  if (!pastes.size) return buffer;
+function findTokenStartingAt(buffer, cursor, pastes, images = null) {
+  for (const token of pastes.keys()) {
+    if (buffer.slice(cursor, cursor + token.length) === token) {
+      return token;
+    }
+  }
+  if (images) {
+    for (const token of images.keys()) {
+      if (buffer.slice(cursor, cursor + token.length) === token) {
+        return token;
+      }
+    }
+  }
+  return null;
+}
+
+export function wrapInputLines(text = "", maxWidth = 70, cursor = 0) {
+  const s = String(text ?? "");
+  const w = Math.max(8, maxWidth);
+  const clampedCursor = Math.max(0, Math.min(s.length, cursor));
+  const lines = [];
+  let line = "";
+  let cursorRow = 0;
+  let cursorCol = 0;
+  let cursorSet = false;
+
+  for (let i = 0; i <= s.length; i++) {
+    if (!cursorSet && i === clampedCursor) {
+      cursorRow = lines.length;
+      cursorCol = line.length;
+      cursorSet = true;
+    }
+    if (i === s.length) break;
+    const ch = s[i];
+    if (ch === "\n") {
+      lines.push(line);
+      line = "";
+      continue;
+    }
+    if (line.length >= w) {
+      lines.push(line);
+      line = ch;
+      if (cursorSet && i === clampedCursor) {
+        cursorRow = lines.length;
+        cursorCol = 0;
+      }
+    } else {
+      line += ch;
+    }
+  }
+  lines.push(line);
+  return { lines, cursorRow, cursorCol };
+}
+
+function renderBufferWithPills(buffer, pastes, images = null) {
+  if (!pastes.size && (!images || !images.size)) return buffer;
   let rendered = buffer;
   for (const token of pastes.keys()) {
     if (rendered.includes(token)) {
       rendered = rendered.split(token).join(ansi.bgDark(ansi.boldCyan(token)));
+    }
+  }
+  if (images) {
+    for (const token of images.keys()) {
+      if (rendered.includes(token)) {
+        rendered = rendered.split(token).join(ansi.bgDark(ansi.boldYellow(token)));
+      }
     }
   }
   return rendered;
@@ -72,6 +136,8 @@ export async function readPromptInput({
   promptPrefix = `${ansi.accentBlue("┃")} ${ansi.boldGreen("❯")} `,
   history = [],
   onCtrlP = null,
+  onShiftTab = null,
+  panel = null,
 } = {}) {
   if (!input.isTTY) {
     const rl = readline.createInterface({ input, output });
@@ -92,12 +158,16 @@ export async function readPromptInput({
     let historyIdx = history.length;
     let draftBeforeHistory = "";
     let pasteSeq = 0;
+    let imageSeq = 0;
     const pastes = new Map();
+    const images = new Map();
 
     let inPaste = false;
     let pasteBuf = "";
     let chunkCarry = "";
     let prevVisualLines = 1;
+    let prevCursorRow = 0;
+    let prevTotalRows = 0;
     let settled = false;
 
     const prefixVisibleLen = stripAnsi(promptPrefix).length;
@@ -112,13 +182,80 @@ export async function readPromptInput({
       return { cols, totalRows, curRow, curCol };
     };
 
-    const redraw = () => {
+    const activePanel = () => (typeof panel === "function" ? panel() : panel);
+
+    const buildPanelFrame = () => {
+      const p = activePanel();
+      const width = p.width || Math.max(46, (output.columns || 80) - 4);
+      const leftPad = p.leftPad || "";
+      const accent = p.accent || ansi.accentBlue;
+      const textWidth = Math.max(12, width - 5);
+
+      const rows = [];
+      rows.push(`${leftPad}${renderPanelRow("", width, { accent })}`);
+
+      let inputCursorRow = 1;
+      let inputCursorCol = leftPad.length + 3;
+
+      if (buffer.length === 0) {
+        const ph = truncateVisible(p.placeholder || "", textWidth);
+        rows.push(`${leftPad}${renderPanelRow(`  ${ansi.gray(ph)}`, width, { accent })}`);
+      } else {
+        const wrapped = wrapInputLines(buffer, textWidth, cursor);
+        inputCursorRow = 1 + wrapped.cursorRow;
+        inputCursorCol = leftPad.length + 3 + wrapped.cursorCol;
+        for (const wLine of wrapped.lines) {
+          rows.push(`${leftPad}${renderPanelRow(`  ${renderBufferWithPills(wLine, pastes, images)}`, width, { accent })}`);
+        }
+      }
+
+      rows.push(`${leftPad}${renderPanelRow("", width, { accent })}`);
+      rows.push(`${leftPad}${renderPanelRow(p.metaLine || "", width, { accent })}`);
+      rows.push(`${leftPad}${renderPanelRow("", width, { accent })}`);
+
+      const hintLeft = p.hintLeft || "";
+      const hintRight = p.hintRight || "";
+      const gap = Math.max(2, width - stripAnsi(hintLeft).length - stripAnsi(hintRight).length);
+      rows.push(`${leftPad}${hintLeft}${" ".repeat(gap)}${hintRight}`);
+
+      if (p.footerLine) {
+        const gapRows = Math.max(1, p.footerGapRows || 1);
+        for (let g = 0; g < gapRows; g++) rows.push("");
+        rows.push(p.footerLine);
+      }
+
+      return { rows, inputCursorRow, inputCursorCol };
+    };
+
+    const redraw = (isInitial = false) => {
+      if (panel) {
+        if (!isInitial && prevCursorRow > 0) {
+          output.write(`\x1b[${prevCursorRow}A`);
+        }
+        if (!isInitial) {
+          output.write("\r\x1b[J");
+        }
+        const { rows, inputCursorRow, inputCursorCol } = buildPanelFrame();
+        output.write(rows.join("\n"));
+        const rowsBelowCursor = rows.length - 1 - inputCursorRow;
+        if (rowsBelowCursor > 0) {
+          output.write(`\x1b[${rowsBelowCursor}A`);
+        }
+        output.write("\r");
+        if (inputCursorCol > 0) {
+          output.write(`\x1b[${inputCursorCol}C`);
+        }
+        prevCursorRow = inputCursorRow;
+        prevTotalRows = rows.length;
+        return;
+      }
+
       // Move to start of current prompt block and clear downward
       if (prevVisualLines > 1) {
         output.write(`\x1b[${prevVisualLines - 1}F`);
       }
       output.write("\r\x1b[J");
-      const styledBuf = renderBufferWithPills(buffer, pastes);
+      const styledBuf = renderBufferWithPills(buffer, pastes, images);
       output.write(`${promptPrefix}${styledBuf}`);
 
       const { totalRows, curRow, curCol } = getVisualRows(buffer, cursor);
@@ -135,10 +272,23 @@ export async function readPromptInput({
       }
     };
 
+    const onResize = () => {
+      if (settled || !panel) return;
+      const p = activePanel();
+      if (typeof p?.onResize === "function") {
+        p.onResize();
+        prevCursorRow = 0;
+        redraw(true);
+      } else {
+        redraw(false);
+      }
+    };
+
     const cleanup = () => {
       if (settled) return;
       settled = true;
       input.off("data", onData);
+      output.off("resize", onResize);
       output.write("\x1b[?2004l");
       if (input.isTTY) {
         try {
@@ -160,9 +310,30 @@ export async function readPromptInput({
       cursor += txt.length;
     };
 
+    const attachImage = (img) => {
+      if (!img) return false;
+      imageSeq += 1;
+      const token = formatImageToken(imageSeq, img.bytes);
+      images.set(token, img);
+      insertText(`${token} `);
+      return true;
+    };
+
     const commitPaste = (rawText) => {
       const normalized = rawText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-      if (!normalized) return;
+      if (!normalized) {
+        const clipImg = readClipboardImage();
+        if (clipImg) attachImage(clipImg);
+        return;
+      }
+      const trimmed = normalized.trim();
+      if (!trimmed.includes("\n")) {
+        const fileImg = readImageFileAsAttachment(trimmed);
+        if (fileImg) {
+          attachImage(fileImg);
+          return;
+        }
+      }
       if (shouldCollapsePaste(normalized)) {
         pasteSeq += 1;
         const token = formatPasteToken(pasteSeq, normalized);
@@ -180,6 +351,7 @@ export async function readPromptInput({
           buffer = "";
           cursor = 0;
           pastes.clear();
+          images.clear();
           redraw();
           return;
         }
@@ -201,17 +373,52 @@ export async function readPromptInput({
       if (seq === "\x10") {
         // Ctrl+P -> model selector
         if (onCtrlP) {
+          if (panel && prevTotalRows > prevCursorRow + 1) {
+            output.write(`\x1b[${prevTotalRows - 1 - prevCursorRow}B`);
+          }
           output.write("\n");
           finish({ type: "ctrl_p" });
         }
         return;
       }
 
+      if (seq === "\x1b[Z") {
+        // Shift+Tab -> mode toggle
+        if (onShiftTab) {
+          if (panel && prevTotalRows > prevCursorRow + 1) {
+            output.write(`\x1b[${prevTotalRows - 1 - prevCursorRow}B`);
+          }
+          output.write("\n");
+          finish({ type: "shift_tab" });
+        }
+        return;
+      }
+
+      if (seq === "\x16") {
+        // Ctrl+V -> try pasting clipboard image
+        const clipImg = readClipboardImage();
+        if (clipImg && attachImage(clipImg)) {
+          redraw();
+        }
+        return;
+      }
+
       if (seq === "\r" || seq === "\n") {
         // Submit
+        if (panel && prevTotalRows > prevCursorRow + 1) {
+          output.write(`\x1b[${prevTotalRows - 1 - prevCursorRow}B`);
+        }
         output.write("\n");
-        const expanded = expandPastes(buffer, pastes);
-        finish({ type: "submit", value: expanded });
+        const attachedImages = [];
+        let cleanedBuf = buffer;
+        for (const [token, img] of images.entries()) {
+          if (cleanedBuf.includes(token)) {
+            attachedImages.push(img);
+            cleanedBuf = cleanedBuf.split(token).join("").replace(/\s{2,}/g, " ");
+          }
+        }
+        const expanded = expandPastes(cleanedBuf, pastes).trim();
+        finish({ type: "submit", value: expanded, images: attachedImages });
         return;
       }
 
@@ -225,11 +432,14 @@ export async function readPromptInput({
       if (seq === "\x7f" || seq === "\b") {
         // Backspace
         if (cursor === 0) return;
-        const token = findTokenEndingAt(buffer, cursor, pastes);
+        const token = findTokenEndingAt(buffer, cursor, pastes, images);
         if (token) {
           buffer = buffer.slice(0, cursor - token.length) + buffer.slice(cursor);
           cursor -= token.length;
-          if (!buffer.includes(token)) pastes.delete(token);
+          if (!buffer.includes(token)) {
+            pastes.delete(token);
+            images.delete(token);
+          }
         } else {
           buffer = buffer.slice(0, cursor - 1) + buffer.slice(cursor);
           cursor -= 1;
@@ -241,10 +451,13 @@ export async function readPromptInput({
       if (seq === "\x1b[3~") {
         // Delete
         if (cursor >= buffer.length) return;
-        const token = findTokenStartingAt(buffer, cursor, pastes);
+        const token = findTokenStartingAt(buffer, cursor, pastes, images);
         if (token) {
           buffer = buffer.slice(0, cursor) + buffer.slice(cursor + token.length);
-          if (!buffer.includes(token)) pastes.delete(token);
+          if (!buffer.includes(token)) {
+            pastes.delete(token);
+            images.delete(token);
+          }
         } else {
           buffer = buffer.slice(0, cursor) + buffer.slice(cursor + 1);
         }
@@ -255,7 +468,7 @@ export async function readPromptInput({
       if (seq === "\x1b[D") {
         // Left
         if (cursor > 0) {
-          const token = findTokenEndingAt(buffer, cursor, pastes);
+          const token = findTokenEndingAt(buffer, cursor, pastes, images);
           cursor -= token ? token.length : 1;
           redraw();
         }
@@ -265,7 +478,7 @@ export async function readPromptInput({
       if (seq === "\x1b[C") {
         // Right
         if (cursor < buffer.length) {
-          const token = findTokenStartingAt(buffer, cursor, pastes);
+          const token = findTokenStartingAt(buffer, cursor, pastes, images);
           cursor += token ? token.length : 1;
           redraw();
         }
@@ -431,12 +644,17 @@ export async function readPromptInput({
       processInputString(str);
     };
 
-    if (headerLine) output.write(`\n${headerLine}\n`);
-    output.write(promptPrefix);
+    if (panel) {
+      redraw(true);
+    } else {
+      if (headerLine) output.write(`\n${headerLine}\n`);
+      output.write(promptPrefix);
+    }
     output.write("\x1b[?2004h");
     input.setEncoding("utf8");
     input.setRawMode(true);
     input.resume();
     input.on("data", onData);
+    if (panel) output.on("resize", onResize);
   });
 }

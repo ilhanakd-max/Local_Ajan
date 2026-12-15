@@ -61,6 +61,37 @@ export function saveState(state, customPath = null) {
   }
 }
 
+export function saveConfigValue(key, value, customPath = null) {
+  const configFile = customPath || getConfigPath();
+  fs.mkdirSync(path.dirname(configFile), { recursive: true });
+  const formatted = `${key} = ${JSON.stringify(String(value))}`;
+  const keyRe = new RegExp(`^\\s*${key.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&")}\\s*=`);
+
+  let lines = [];
+  if (fs.existsSync(configFile)) {
+    const raw = fs.readFileSync(configFile, "utf8");
+    lines = raw.split(/\r?\n/);
+    while (lines.length && lines[lines.length - 1] === "") {
+      lines.pop();
+    }
+  }
+
+  const idx = lines.findIndex((line) => !line.trim().startsWith("#") && keyRe.test(line));
+  if (idx !== -1) {
+    lines[idx] = formatted;
+  } else {
+    lines.push(formatted);
+  }
+
+  fs.writeFileSync(configFile, `${lines.join("\n")}\n`, "utf8");
+  try {
+    fs.chmodSync(configFile, 0o600);
+  } catch {
+    // ignore chmod failures on unsupported platforms
+  }
+  return configFile;
+}
+
 export function loadConfig(customPath = null) {
   const configFile = customPath || getConfigPath();
   let data = {};
@@ -93,8 +124,12 @@ export function loadConfig(customPath = null) {
     ninerouter_host: process.env.NINEROUTER_HOST || data.ninerouter_host || "http://localhost:20128/v1",
     ninerouter_api_key: process.env.NINEROUTER_API_KEY || data.ninerouter_api_key || "",
     nvidia_api_key: process.env.NVIDIA_API_KEY || data.nvidia_api_key || "",
+    evren_api_key: process.env.EVREN_API_KEY || data.evren_api_key || "",
     max_steps: Number(data.max_steps ?? 20),
     worker_max_retries: Number(data.worker_max_retries ?? 2),
+    auto_rollover: data.auto_rollover ?? true,
+    rollover_threshold: Number(data.rollover_threshold ?? 0.8),
+    max_rollovers: Number(data.max_rollovers ?? 5),
     require_confirm_for: Array.isArray(data.require_confirm_for)
       ? data.require_confirm_for
       : ["write_file", "edit_file", "run_shell"],

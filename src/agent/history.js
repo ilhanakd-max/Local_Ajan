@@ -11,8 +11,12 @@ export class ChatHistory {
     }
   }
 
-  addUser(content) {
-    this.messages.push({ role: "user", content });
+  addUser(content, images = null) {
+    const msg = { role: "user", content };
+    if (Array.isArray(images) && images.length) {
+      msg.images = images;
+    }
+    this.messages.push(msg);
   }
 
   addAssistant(content) {

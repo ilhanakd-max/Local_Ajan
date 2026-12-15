@@ -12,7 +12,8 @@ import { confirmAction } from "../safety/confirm.js";
 import { RepetitionLoopGuard, detectTextRepetition } from "../safety/guards.js";
 import { getSafePath } from "../safety/sandbox.js";
 import { extractDocumentText, isDocumentPath } from "../tools/documentText.js";
-import { ansi } from "../ui/ansi.js";
+import { ansi, colorizeAssistantText } from "../ui/ansi.js";
+import { extractImagePathsFromText } from "../ui/clipboardImage.js";
 import { ChatHistory } from "./history.js";
 import { prepareContext, truncateToolOutput } from "./context.js";
 import { extractAllToolCalls, extractRequestedFilenames } from "./parser.js";
@@ -23,6 +24,13 @@ import { verifyWrittenFile } from "./autoVerify.js";
 import { filterThinkingStream, stripThinking } from "./thinking.js";
 import { WorkLog } from "./workLog.js";
 import { SemanticMemory } from "./semanticMemory.js";
+import {
+  buildResumePrompt,
+  clearCheckpoint,
+  loadCheckpoint,
+  saveCheckpoint,
+  shouldRollover,
+} from "./checkpoint.js";
 
 const TOOL_MARKER_RE =
   /(<\s*\/?\s*t\s*o\s*o\s*l|<tool_call|<tool_|<\|tool_call_start|<\s*f\s*u\s*n\s*c\s*t\s*i\s*o\s*n|<delegate_task|<write_file|<arg_key|```(?:json)?\s*\{|\{\s*"name"\s*:|\[(?:write_file|read_file|edit_file|list_dir|glob|grep|git_status|git_diff|run_shell|delegate_task|report_finding|semantic_code_search)\()/i;
@@ -165,6 +173,9 @@ export class AgentLoop {
     streamFn = null,
     quiet = false,
     constrainedRecovery = null,
+    autoRollover = null,
+    rolloverThreshold = null,
+    maxRollovers = null,
   }) {
     this.modelName = modelName;
     this.host = host;
@@ -178,6 +189,10 @@ export class AgentLoop {
     this.streamFn = streamFn;
     this.quiet = quiet;
     this._constrainedOpt = constrainedRecovery; // null = otomatik (profil + gerçek Ollama)
+    this.autoRollover = autoRollover !== null ? Boolean(autoRollover) : (config.auto_rollover ?? true);
+    this.rolloverThreshold = Number(rolloverThreshold ?? config.rollover_threshold ?? 0.8);
+    this.maxRollovers = Number(maxRollovers ?? config.max_rollovers ?? 5);
+    this.rolloverCount = 0;
     this._extraToolsHint = "";
 
     registry.setWorkdir(this.workdir);
@@ -266,6 +281,10 @@ export class AgentLoop {
     this.refreshPrompt();
   }
 
+  setAutoRollover(enabled) {
+    this.autoRollover = Boolean(enabled);
+  }
+
   async *_streamModel(messages, { format = null } = {}) {
     if (this.streamFn) {
       yield* this.streamFn({
@@ -328,6 +347,7 @@ export class AgentLoop {
       ponytailMode: this.ponytailMode,
       streamFn: this.streamFn,
       quiet: true,
+      autoRollover: false,
     });
     const ctxNote = context_files.length ? `\nRelevant files: ${context_files.join(", ")}` : "";
     const out = await worker.runTurn(`${task_description}${ctxNote}`);
@@ -338,8 +358,27 @@ export class AgentLoop {
     return out;
   }
 
-  async runTurn(userInput) {
-    let enrichedInput = attachReferencedFiles(userInput, this.workdir, this.quiet);
+  async runTurn(userInput, { images = [] } = {}) {
+    const textInput = String(userInput || "").trim() || (images.length ? "Bu görseli incele." : "");
+    let enrichedInput = attachReferencedFiles(textInput, this.workdir, this.quiet);
+
+    const referencedImages = extractImagePathsFromText(textInput, this.workdir);
+    const turnImages = [...(Array.isArray(images) ? images : []), ...referencedImages];
+
+    if (turnImages.length && !this.quiet) {
+      for (const img of turnImages) {
+        console.log(ansi.dim(`  🖼 ${img.name} (${Math.max(1, Math.round((img.bytes || 0) / 1024))} KB) eklendi`));
+      }
+      if (!this.profile.supports_vision) {
+        console.log(
+          ansi.yellow(
+            `  ⚠ '${this.modelName}' görsel (vision) desteklemiyor olabilir; görsel gönderilmeden metinle devam ediliyor. Görsel destekli model için '/model' (ör. evren/deepseek-v4.1-flash, gemma3, qwen3-vl) seçebilirsiniz.`
+          )
+        );
+      }
+    }
+
+    const effectiveImages = this.profile.supports_vision ? turnImages : [];
 
     if (this.profile.tiny) {
       // Bu isteğe uygun ek araçları (git/inceleme/anlamsal arama) prompt'a ekle.
@@ -377,7 +416,7 @@ export class AgentLoop {
       }
     }
 
-    this.history.addUser(enrichedInput);
+    this.history.addUser(enrichedInput, effectiveImages);
     this.workLog.add("GÖREV", String(userInput || "").slice(0, 160));
     if (this.history.getMessages().length > 40 && !this._historyWarned && !this.quiet) {
       console.log(ansi.dim("💡 İpucu: Oturum geçmişi uzadı. Belleği tazelemek için '/save <ad>' ardından '/clear' yapabilirsiniz."));
@@ -393,8 +432,16 @@ export class AgentLoop {
     let ranMkdir = false;
     let finalResponse = "";
     let errStreak = 0;
+    const turnStartMs = Date.now();
+    let totalOutputTokens = 0;
+    const modifiedFiles = new Set();
+    let lastError = null;
+    let rolloversInTurn = 0;
+    let stepsSinceRollover = 0;
+    let progressSinceLastRollover = 0;
+    const maxTotalSteps = this.maxSteps * (Math.max(0, this.maxRollovers) + 1);
 
-    for (let step = 0; step < this.maxSteps; step++) {
+    for (let step = 0; step < maxTotalSteps && stepsSinceRollover < this.maxSteps; step++, stepsSinceRollover++) {
       const workLogSummary = this.workLog.formatForPrompt(12);
       const msgs = this.history.getMessages();
       const messagesChars = msgs.reduce((acc, m) => acc + (m.content?.length || 0), 0) + workLogSummary.length;
@@ -410,8 +457,52 @@ export class AgentLoop {
         }
         this.activeNumCtx = nextCtx;
       }
+
+      let currentMsgs = msgs;
+      if (
+        this.autoRollover &&
+        step > 0 &&
+        rolloversInTurn < this.maxRollovers &&
+        shouldRollover({
+          messages: currentMsgs,
+          activeNumCtx: this.activeNumCtx,
+          thresholdRatio: this.rolloverThreshold,
+        })
+      ) {
+        if (rolloversInTurn > 0 && progressSinceLastRollover === 0) {
+          if (!this.quiet) {
+            console.log(ansi.yellow("⚠ Son bağlam yenilemesinden beri ilerleme kaydedilmedi; otomatik yenileme durduruldu."));
+          }
+        } else {
+          rolloversInTurn += 1;
+          this.rolloverCount += 1;
+          const checkpoint = {
+            goal: String(userInput || "").slice(0, 1200),
+            rolloverCount: rolloversInTurn,
+            modifiedFiles: [...modifiedFiles],
+            recentActions: this.workLog.getEntries(12),
+            lastError,
+            workspaceFiles: workspaceSnapshot(this.workdir),
+          };
+          saveCheckpoint(this.workdir, checkpoint);
+          this.workLog.add("CHECKPOINT", `Bağlam sıfırlandı (#${rolloversInTurn}), kaldığı yerden devam ediliyor`);
+          this.history.clear();
+          this.history.addUser(buildResumePrompt(checkpoint));
+          currentMsgs = this.history.getMessages();
+          stepsSinceRollover = 0;
+          progressSinceLastRollover = 0;
+          if (!this.quiet) {
+            console.log(
+              ansi.boldCyan(
+                `\n  ↻ Bağlam limiti yaklaşıldı — durum kaydedildi (.locai/checkpoint.json), tokenler sıfırlandı ve kaldığı yerden devam ediliyor (#${rolloversInTurn}/${this.maxRollovers})...\n`
+              )
+            );
+          }
+        }
+      }
+
       const prepared = prepareContext(
-        msgs,
+        currentMsgs,
         this.activeNumCtx,
         0.35,
         workLogSummary,
@@ -425,10 +516,6 @@ export class AgentLoop {
       let repetitionAborted = false;
       const isTTY = Boolean(process.stdout.isTTY);
       const spinnerChars = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-
-      if (!this.quiet) {
-        process.stdout.write(`\n${ansi.boldCyan("◆ LocAi")} ${ansi.gray("·")} ${ansi.dim(this.modelName)}\n`);
-      }
 
       // Ollama ilk baytı gönderene kadar (model yükleme + büyük istem işleme) sessiz kalır;
       // kullanıcıya takılmış gibi görünmemesi için geçen süreyi ve gerçek istem boyutunu bildir.
@@ -458,6 +545,7 @@ export class AgentLoop {
           }
           rawOutput += chunk;
           tokenCount++;
+          totalOutputTokens++;
   
           if (tokenCount % 25 === 0 && detectTextRepetition(rawOutput)) {
             repetitionAborted = true;
@@ -550,9 +638,22 @@ export class AgentLoop {
       let calls = extractAllToolCalls(cleaned, extraNames, userInput);
 
       // Flush unprinted normal text if no tool calls were detected
-      if (!this.quiet && !calls.length && cleaned.trim() && printedLen < rawOutput.length) {
-        const rest = rawOutput.slice(printedLen);
-        if (rest.trim()) console.log(rest);
+      if (!this.quiet && !calls.length && cleaned.trim()) {
+        if (printedLen < rawOutput.length) {
+          const rest = rawOutput.slice(printedLen);
+          if (rest.trim()) console.log(colorizeAssistantText(rest));
+        } else if (isTTY && !inToolMode && printedLen > 0) {
+          const cols = Math.max(20, process.stdout.columns || 80);
+          const printedLines = rawOutput.slice(0, printedLen).split("\n");
+          const visualRows = printedLines.reduce(
+            (acc, l) => acc + Math.max(1, Math.ceil(l.length / cols)),
+            0
+          );
+          if (visualRows > 0) {
+            process.stdout.write(`\x1b[${visualRows}A\r\x1b[J`);
+            console.log(colorizeAssistantText(cleaned.trim()));
+          }
+        }
       }
 
       // Small-model recovery 1: Empty / think-only output
@@ -642,6 +743,9 @@ export class AgentLoop {
               .catch(() => {});
           }
         }
+        if (rolloversInTurn > 0) {
+          clearCheckpoint(this.workdir);
+        }
         break;
       }
 
@@ -649,7 +753,24 @@ export class AgentLoop {
 
       for (const call of calls) {
         if (!this.quiet) {
-          console.log(`  ${ansi.gray("├─")} ${ansi.boldMagenta("⚙ " + call.name)} ${ansi.dim(formatArgsPreview(call.args))}`);
+          const target =
+            call.args?.path ||
+            call.args?.command ||
+            call.args?.pattern ||
+            call.args?.query ||
+            "";
+          const shortTarget = String(target).replace(/\s+/g, " ").trim().slice(0, 72);
+          let line;
+          if (call.name === "write_file" || call.name === "edit_file") {
+            line = `  ${ansi.boldGreen("+")} ${ansi.green(call.name)}${shortTarget ? ` ${ansi.boldWhite(shortTarget)}` : ""}`;
+          } else if (call.name === "run_shell") {
+            line = `  ${ansi.yellow("$")} ${ansi.yellow(call.name)}${shortTarget ? ` ${ansi.dim(shortTarget)}` : ""}`;
+          } else if (call.name === "delegate_task") {
+            line = `  ${ansi.magenta("⚡")} ${ansi.magenta(call.name)}${shortTarget ? ` ${ansi.dim(shortTarget)}` : ""}`;
+          } else {
+            line = `  ${ansi.accentBlue("→")} ${ansi.accentBlue(call.name)}${shortTarget ? ` ${ansi.dim(shortTarget)}` : ""}`;
+          }
+          console.log(line);
         }
 
         const guardRes = loopGuard.recordAndCheck(call.name, call.args);
@@ -705,6 +826,7 @@ export class AgentLoop {
           if (tool.name === "write_file" || tool.name === "edit_file") {
             if (!/^(Error|Hata)/i.test(String(result ?? ""))) {
               hasWrittenFile = true;
+              if (call.args?.path) modifiedFiles.add(call.args.path);
             }
           } else if (tool.name === "run_shell" && /\bmkdir\b/i.test(String(call.args?.command || ""))) {
             ranMkdir = true;
@@ -736,6 +858,12 @@ export class AgentLoop {
           /Syntax check FAILED/.test(truncated) ||
           /^Command exited with code [1-9]/.test(truncated);
         errStreak = failed ? errStreak + 1 : 0;
+        if (failed) {
+          lastError = `${tool.name}: ${previewLine}`;
+        } else {
+          lastError = null;
+          progressSinceLastRollover += 1;
+        }
         let suffix;
         if (failed) {
           suffix = this.profile.tiny
@@ -752,13 +880,20 @@ export class AgentLoop {
             : "(Kalan başka işlem yoksa görevi bitir; kodu tekrar yazma, 1 kısa cümleyle ne yapıldığını söyle ve dur.)";
         }
         this.history.addToolResult(tool.name, `${truncated}\n${suffix}`);
-        if (!this.quiet) {
+        if (!this.quiet && failed) {
           const preview = truncated.split("\n")[0].slice(0, 120);
-          const isErr = /^(Error|Hata)/i.test(preview);
-          const badge = isErr ? ansi.red("✗") : ansi.green("✓");
-          console.log(`  ${ansi.gray("└─")} ${badge} ${ansi.dim(preview)}`);
+          console.log(`    ${ansi.red("✗")} ${ansi.dim(preview)}`);
         }
       }
+    }
+
+    if (!this.quiet && finalResponse.trim()) {
+      const elapsedSec = Math.max(0.1, (Date.now() - turnStartMs) / 1000);
+      const tokPerSec = (totalOutputTokens / elapsedSec).toFixed(1);
+      const modeTag = this.ponytailMode ? ansi.magenta("Ponytail") : ansi.accentBlue("Build");
+      console.log(
+        `\n  ${modeTag} ${ansi.gray("·")} ${ansi.boldWhite(this.modelName)} ${ansi.gray(`· ${elapsedSec.toFixed(1)}s · ${tokPerSec} tok/s`)}\n`
+      );
     }
 
     return finalResponse;
