@@ -176,6 +176,7 @@
       </div>
       <div class="nav-right">
         <nav class="nav-links">
+          <a href="#screenshots" data-i18n="nav_screens">Screenshots</a>
           <a href="#features" data-i18n="nav_features">Features</a>
           <a href="#install" data-i18n="nav_install">Install</a>
           <a href="#usage" data-i18n="nav_usage">Usage</a>
@@ -203,13 +204,30 @@
         <a class="btn" href="https://github.com/ilhanakd-max/Local_Ajan" target="_blank" rel="noopener" data-i18n="cta_github">GitHub Repo</a>
       </div>
       <img id="hero-img" class="hero-img" src="assets/nodejs_cli_preview_en.png" alt="LocAi Node.js CLI Preview" />
-      <img id="agent-img" class="hero-img" src="assets/locai_agent_preview_en.png" alt="LocAi Active Agent Session Preview" style="margin-top:22px;" />
+    </section>
+
+    <section id="screenshots">
+      <h2 data-i18n="scr_title">Screenshots (v0.6.0-js)</h2>
+      <p class="section-desc" data-i18n="scr_desc">Redesigned OpenCode-style full-screen terminal interface, colored output, and clipboard image support.</p>
+      <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));">
+        <div class="card" style="padding:14px;">
+          <img id="scr-home-img" class="flow-img" style="margin-top:0; margin-bottom:12px;" src="assets/nodejs_cli_preview_en.png" alt="LocAi Home Screen" />
+          <h3 data-i18n="scr1_title">🏠 Full-Screen Home &amp; Model Bar</h3>
+          <p data-i18n="scr1_desc">Centered blue/orange LocAi logo, responsive input card, Shift+Tab mode switch, and Ctrl+P model selector.</p>
+        </div>
+        <div class="card" style="padding:14px;">
+          <img id="agent-img" class="flow-img" style="margin-top:0; margin-bottom:12px;" src="assets/locai_agent_preview_en.png" alt="LocAi Active Agent Session" />
+          <h3 data-i18n="scr2_title">⚡ Active Agent, Vision Paste &amp; Colored Output</h3>
+          <p data-i18n="scr2_desc">Ctrl+V image attachment pill, colored file/tool actions, token speed stats, and live context usage percentage.</p>
+        </div>
+      </div>
     </section>
 
     <section id="demo">
       <h2 data-i18n="demo_title">Video Walkthrough</h2>
       <p class="section-desc" data-i18n="demo_desc">Watch installation, OpenCode-style paste, Nomic semantic memory, and Orchestrator mode in action (English voiceover, Turkish subtitles).</p>
       <video
+        id="demo-video"
         class="hero-img"
         controls
         preload="metadata"
@@ -311,9 +329,16 @@ locai</pre>
     const I18N = {
       en: {
         _title: "LocAi v0.6.0-js — Small Models. Real Agents.",
+        nav_screens: "Screenshots",
         nav_features: "Features",
         nav_install: "Install",
         nav_usage: "Usage",
+        scr_title: "Screenshots (v0.6.0-js)",
+        scr_desc: "Redesigned OpenCode-style full-screen terminal interface, colored output, and clipboard image support.",
+        scr1_title: "🏠 Full-Screen Home & Model Bar",
+        scr1_desc: "Centered blue/orange LocAi logo, responsive input card, Shift+Tab mode switch, and Ctrl+P model selector.",
+        scr2_title: "⚡ Active Agent, Vision Paste & Colored Output",
+        scr2_desc: "Ctrl+V image attachment pill, colored file/tool actions, token speed stats, and live context usage percentage.",
         badge: "⚡ Pure Node.js 22+ ESM • Zero External Dependencies",
         hero_title: "Small Local Models.<br />Real Coding Agents.",
         hero_subtitle:
@@ -377,9 +402,16 @@ locai`,
       },
       tr: {
         _title: "LocAi v0.6.0-js — Küçük Modeller. Gerçek Ajanlar.",
+        nav_screens: "Ekran Görüntüleri",
         nav_features: "Özellikler",
         nav_install: "Kurulum",
         nav_usage: "Kullanım",
+        scr_title: "Ekran Görüntüleri (v0.6.0-js)",
+        scr_desc: "OpenCode tarzı tam ekran terminal arayüzü, renkli çıktılar ve panodan görsel yapıştırma desteği.",
+        scr1_title: "🏠 Tam Ekran Ana Sayfa & Model Çubuğu",
+        scr1_desc: "Mavi/turuncu LocAi logosu, pencereye yayılan giriş kartı, Shift+Tab mod geçişi ve Ctrl+P model seçici.",
+        scr2_title: "⚡ Aktif Ajan, Görsel Eki & Renkli Çıktı",
+        scr2_desc: "Ctrl+V ile yapıştırılan görsel eki, renkli dosya/araç satırları, token hızı ve canlı bağlam yüzdesi.",
         badge: "⚡ Saf Node.js 22+ ESM • Sıfır Harici Bağımlılık",
         hero_title: "Küçük Yerel Modeller.<br />Gerçek Kodlama Ajanları.",
         hero_subtitle:
@@ -459,8 +491,12 @@ locai`,
       if (pre && dict.install_code) pre.innerHTML = dict.install_code;
       const heroImg = document.getElementById("hero-img");
       if (heroImg && dict.hero_img) heroImg.src = dict.hero_img;
+      const scrHomeImg = document.getElementById("scr-home-img");
+      if (scrHomeImg && dict.hero_img) scrHomeImg.src = dict.hero_img;
       const agentImg = document.getElementById("agent-img");
       if (agentImg && dict.agent_img) agentImg.src = dict.agent_img;
+      const demoVideo = document.getElementById("demo-video");
+      if (demoVideo && dict.hero_img) demoVideo.poster = dict.hero_img;
       const flowImg = document.getElementById("flow-img");
       if (flowImg && dict.flow_img) flowImg.src = dict.flow_img;
       document.querySelectorAll(".lang-btn").forEach((btn) => {
