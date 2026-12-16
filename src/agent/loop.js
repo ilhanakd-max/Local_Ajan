@@ -526,7 +526,7 @@ export class AgentLoop {
           const bar = renderScannerBar(frame++);
           const label = labelFn(secs);
           if (isTTY) {
-            const maxCols = Math.max(20, (process.stdout.columns || 80) - 2);
+            const maxCols = Math.max(20, (process.stdout.columns || 80) - 6);
             const line = truncateVisible(`  ${bar}  ${ansi.dim(label)}`, maxCols);
             process.stdout.write(`\r\x1b[K${line}`);
             spinnerActive = true;
@@ -551,8 +551,10 @@ export class AgentLoop {
       const promptTokens = Math.max(1, Math.round(JSON.stringify(prepared).length / 3.5));
       let stopWaitScanner = startScanner((secs) => {
         const s = Number(secs);
-        const slowHint = s >= 60 ? " · model yükleniyor; Ctrl+C ile iptal" : "";
-        return `düşünüyor... (${secs}s · ~${promptTokens} token)${slowHint}`;
+        if (s >= 60) {
+          return `model yükleniyor (${secs}s · ~${promptTokens} tok · Ctrl+C iptal)`;
+        }
+        return `düşünüyor... (${secs}s · ~${promptTokens} tok)`;
       });
 
       try {
@@ -595,7 +597,7 @@ export class AgentLoop {
             }
             const bar = renderScannerBar(Math.floor(tokenCount / 2));
             if (isTTY) {
-              const maxCols = Math.max(20, (process.stdout.columns || 80) - 2);
+              const maxCols = Math.max(20, (process.stdout.columns || 80) - 6);
               const line = truncateVisible(
                 `  ${bar}  ${ansi.dim(`araç çağrısı hazırlanıyor (${tokenCount} parça)...`)}`,
                 maxCols
