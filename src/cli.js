@@ -42,6 +42,7 @@ Seçenekler:
       --ponytail         Minimalist kodlama modu (sıfır aşırı mühendislik)
       --nothink          Düşünme (<think>) modunu kapat (/no_think)
       --no-auto-rollover Bağlam dolduğunda otomatik checkpoint & sıfırlamayı kapat (varsayılan: açık)
+      --no-self-review   Kod yazma sonrası otomatik öz-denetimi kapat (varsayılan: açık)
       --session <ad>     Kayıtlı oturumu yükle
   -v, --version          Sürüm bilgisini göster
   -h, --help             Yardım mesajını göster
@@ -57,6 +58,7 @@ REPL Komutları:
   /ponytail              Ponytail (minimalist) modunu aç/kapat
   /nothink               Düşünme (<think>) modunu aç/kapat
   /autorollover [on|off] Bağlam dolduğunda otomatik sıfırlama & devam etmeyi aç/kapat
+  /selfreview [on|off]   Kod yazma sonrası otomatik öz-denetimi aç/kapat
   /resume                Son kaydedilen checkpoint'ten devam et
   /log [clear]           Çalışma günlüğünü göster (veya temizle)
   /memory <alt-komut>    Semantik bellek (status|index|rebuild|clear|search|enable|disable)
@@ -275,6 +277,18 @@ async function handleSlashCommand(line, agent, config, pauseReadline) {
       agent.setAutoRollover(!agent.autoRollover);
     }
     console.log(ansi.green(`✓ Auto-Rollover: ${agent.autoRollover ? "Açık" : "Kapalı"}`));
+    return "HANDLED";
+  }
+  if (cmd === "/selfreview") {
+    const sub = arg.toLowerCase();
+    if (sub === "on" || sub === "aç" || sub === "ac") {
+      agent.setSelfReview(true);
+    } else if (sub === "off" || sub === "kapat") {
+      agent.setSelfReview(false);
+    } else {
+      agent.setSelfReview(!agent.selfReview);
+    }
+    console.log(ansi.green(`✓ Öz-denetim (Self-Review): ${agent.selfReview ? "Açık" : "Kapalı"}`));
     return "HANDLED";
   }
   if (cmd === "/resume") {
@@ -522,6 +536,7 @@ export async function main(argv = process.argv.slice(2)) {
       ponytail: { type: "boolean", default: false },
       nothink: { type: "boolean", default: false },
       "auto-rollover": { type: "boolean" },
+      "self-review": { type: "boolean" },
       session: { type: "string" },
       version: { type: "boolean", short: "v", default: false },
       help: { type: "boolean", short: "h", default: false },
@@ -583,6 +598,8 @@ export async function main(argv = process.argv.slice(2)) {
     ponytailMode: values.ponytail,
     nothinkMode: values.nothink,
     autoRollover: values["auto-rollover"] ?? config.auto_rollover,
+    selfReview: values["self-review"] ?? config.self_review,
+    visualVerify: config.visual_verify,
   });
 
   if (values.session) {

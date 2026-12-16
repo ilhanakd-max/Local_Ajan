@@ -20,7 +20,7 @@ import { extractAllToolCalls, extractRequestedFilenames } from "./parser.js";
 import { CORE_TOOLS, getSystemPrompt, pickExtraTools } from "./prompt.js";
 import { diagnoseToolCallText, validateToolArgs } from "./repair.js";
 import { buildToolCallSchema, parseConstrainedOutput, toolCallText } from "./constrained.js";
-import { verifyWrittenFile } from "./autoVerify.js";
+import { captureHtmlScreenshot, verifyWrittenFile } from "./autoVerify.js";
 import { filterThinkingStream, stripThinking } from "./thinking.js";
 import { WorkLog } from "./workLog.js";
 import { SemanticMemory } from "./semanticMemory.js";
@@ -176,6 +176,9 @@ export class AgentLoop {
     autoRollover = null,
     rolloverThreshold = null,
     maxRollovers = null,
+    selfReview = null,
+    visualVerify = null,
+    visualCaptureFn = null,
   }) {
     this.modelName = modelName;
     this.host = host;
@@ -192,6 +195,9 @@ export class AgentLoop {
     this.autoRollover = autoRollover !== null ? Boolean(autoRollover) : (config.auto_rollover ?? true);
     this.rolloverThreshold = Number(rolloverThreshold ?? config.rollover_threshold ?? 0.8);
     this.maxRollovers = Number(maxRollovers ?? config.max_rollovers ?? 5);
+    this.selfReview = selfReview !== null ? Boolean(selfReview) : (streamFn ? false : (config.self_review ?? true));
+    this.visualVerify = visualVerify !== null ? Boolean(visualVerify) : (streamFn ? false : (config.visual_verify ?? true));
+    this._visualCaptureFn = visualCaptureFn || captureHtmlScreenshot;
     this.rolloverCount = 0;
     this._extraToolsHint = "";
 
@@ -285,6 +291,10 @@ export class AgentLoop {
     this.autoRollover = Boolean(enabled);
   }
 
+  setSelfReview(enabled) {
+    this.selfReview = Boolean(enabled);
+  }
+
   async *_streamModel(messages, { format = null } = {}) {
     if (this.streamFn) {
       yield* this.streamFn({
@@ -348,6 +358,8 @@ export class AgentLoop {
       streamFn: this.streamFn,
       quiet: true,
       autoRollover: false,
+      selfReview: false,
+      visualVerify: false,
     });
     const ctxNote = context_files.length ? `\nRelevant files: ${context_files.join(", ")}` : "";
     const out = await worker.runTurn(`${task_description}${ctxNote}`);
@@ -429,6 +441,8 @@ export class AgentLoop {
     let parseFailCount = 0;
     let emptyWriteNudgeCount = 0;
     let hasWrittenFile = false;
+    let lastWrittenPath = null;
+    let selfReviewDone = false;
     let ranMkdir = false;
     let finalResponse = "";
     let errStreak = 0;
@@ -759,6 +773,30 @@ export class AgentLoop {
           );
           continue;
         }
+        if (
+          this.selfReview &&
+          !selfReviewDone &&
+          hasWrittenFile &&
+          lastWrittenPath &&
+          /\.(?:html?|css|js|mjs|cjs|ts|tsx|jsx|py)$/i.test(lastWrittenPath)
+        ) {
+          selfReviewDone = true;
+          let shot = null;
+          if (/\.html?$/i.test(lastWrittenPath) && this.profile.supports_vision && this.visualVerify) {
+            shot = this._visualCaptureFn(lastWrittenPath, this.workdir);
+            if (shot && !this.quiet) {
+              console.log(ansi.dim(`  👁 Görsel doğrulama ekran görüntüsü alındı (${path.basename(lastWrittenPath)}), model kontrol ediyor...`));
+            }
+          }
+          if (!shot && !this.quiet) {
+            console.log(ansi.dim(`  🔍 Öz-denetim yapılıyor (${lastWrittenPath})...`));
+          }
+          const reviewPrompt = /\.html?$/i.test(lastWrittenPath)
+            ? `ÖZ-DENETİM (1 kez): Az önce yazdığın '${lastWrittenPath}' dosyasını kullanıcının isteğiyle karşılaştır${shot ? " (tarayıcıdaki güncel ekran görüntüsü ekte)" : ""}. Şunları kontrol et:\n1) İstekteki her madde eksiksiz mi?\n2) Matematik/mantık hatası (ör. saat açılarında fazladan +90° kayma, yanlış yön/hesap) var mı?\n3) CSS yerleşim hatası (elemanların üst üste binmesi, taşma, hizalama bozukluğu) var mı?\nHata varsa 'edit_file' ile düzelt. Her şey doğruysa kısa bir özet yazıp bitir.`
+            : `ÖZ-DENETİM (1 kez): Az önce yazdığın '${lastWrittenPath}' dosyasını kullanıcının isteğiyle karşılaştır. Mantık hatası, eksik gereksinim veya uç durum hatası varsa 'edit_file' ile düzelt; her şey doğruysa kısa bir özet yazıp bitir.`;
+          this.history.addUser(reviewPrompt, shot ? [shot] : []);
+          continue;
+        }
         finalResponse = cleaned;
         if (finalResponse.trim()) {
           this.workLog.add("YANIT", finalResponse.slice(0, 160));
@@ -852,7 +890,10 @@ export class AgentLoop {
           if (tool.name === "write_file" || tool.name === "edit_file") {
             if (!/^(Error|Hata)/i.test(String(result ?? ""))) {
               hasWrittenFile = true;
-              if (call.args?.path) modifiedFiles.add(call.args.path);
+              if (call.args?.path) {
+                modifiedFiles.add(call.args.path);
+                lastWrittenPath = call.args.path;
+              }
             }
           } else if (tool.name === "run_shell" && /\bmkdir\b/i.test(String(call.args?.command || ""))) {
             ranMkdir = true;

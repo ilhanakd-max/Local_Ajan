@@ -16,11 +16,12 @@ const PROFILES = [
   { name_pattern: /qwen2\.5.*(?:0\.5|1\.5|3)b/i, num_ctx: 4096, temperature: 0.1, native_tool_call: false, prompt_level: "minimal", max_tool_output: 4000, supports_think_control: false, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 3, num_predict: 3072, top_k: 20, top_p: 0.8 },
   { name_pattern: /qwen2\.5/i, num_ctx: 16384, temperature: 0.15, native_tool_call: true, prompt_level: "standard", max_tool_output: 20000, supports_think_control: false, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 2 },
   { name_pattern: /deepseek-r1/i, num_ctx: 16384, temperature: 0.2, native_tool_call: false, prompt_level: "standard", max_tool_output: 15000, supports_think_control: false, disable_thinking: false, repeat_penalty: 1.1, parse_retry_limit: 2 },
+  { name_pattern: /gemma[-_.: ]?(?:3|4).*(?:^|[^a-z0-9])e?[1-4](?:\.\d+)?b/i, num_ctx: 16384, temperature: 0.15, native_tool_call: false, prompt_level: "standard", max_tool_output: 15000, supports_think_control: false, disable_thinking: true, repeat_penalty: 1.1, parse_retry_limit: 3, top_p: 0.9 },
   { name_pattern: /llama3\.[1-3]|gemma|phi|mistral|codellama/i, num_ctx: 8192, temperature: 0.15, native_tool_call: false, prompt_level: "standard", max_tool_output: 10000, supports_think_control: false, disable_thinking: true, repeat_penalty: 1.15, parse_retry_limit: 2 },
 ];
 
 function extractSizeB(modelName) {
-  const m = /(\d+(?:\.\d+)?)\s*b\b/i.exec(modelName);
+  const m = /(?:^|[^a-z0-9])e?(\d+(?:\.\d+)?)\s*b\b/i.exec(modelName);
   return m ? Number(m[1]) : null;
 }
 

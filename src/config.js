@@ -130,6 +130,8 @@ export function loadConfig(customPath = null) {
     auto_rollover: data.auto_rollover ?? true,
     rollover_threshold: Number(data.rollover_threshold ?? 0.8),
     max_rollovers: Number(data.max_rollovers ?? 5),
+    self_review: data.self_review ?? true,
+    visual_verify: data.visual_verify ?? true,
     require_confirm_for: Array.isArray(data.require_confirm_for)
       ? data.require_confirm_for
       : ["write_file", "edit_file", "run_shell"],

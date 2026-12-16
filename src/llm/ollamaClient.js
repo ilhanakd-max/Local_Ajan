@@ -184,6 +184,19 @@ export async function* chatStreamOllama({
         const t2 = await res.text().catch(() => "");
         throw new Error(`Ollama API hatası (${res.status}): ${t2 || res.statusText}`);
       }
+    } else if (
+      res.status === 400 &&
+      payload.messages.some((m) => Array.isArray(m.images) && m.images.length) &&
+      /(?:image|vision|multimodal|mmproj|does not support)/i.test(text)
+    ) {
+      payload.messages = payload.messages.map(({ images: _img, ...rest }) => rest);
+      const retry = await fetchWithTimeout();
+      if (retry.timedOut) throw timeoutError();
+      res = retry.response;
+      if (!res.ok) {
+        const t2 = await res.text().catch(() => "");
+        throw new Error(`Ollama API hatası (${res.status}): ${t2 || res.statusText}`);
+      }
     } else {
       throw new Error(`Ollama API hatası (${res.status}): ${text || res.statusText}`);
     }
