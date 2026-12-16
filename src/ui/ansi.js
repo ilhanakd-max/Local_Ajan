@@ -157,6 +157,28 @@ export function renderLocAiLogo(termWidth = 78) {
   });
 }
 
+export function renderScannerBar(frame = 0, width = 8) {
+  const w = Math.max(4, width);
+  const period = (w - 1) * 2;
+  const step = Math.abs(Math.floor(frame)) % period;
+  const head = step < w ? step : period - step;
+
+  if (!useColor) {
+    return `${"·".repeat(head)}■${"·".repeat(w - 1 - head)}`;
+  }
+
+  let out = "";
+  for (let i = 0; i < w; i++) {
+    const dist = Math.abs(i - head);
+    if (dist === 0) out += ansi.c256(111)("■");
+    else if (dist === 1) out += ansi.c256(75)("■");
+    else if (dist === 2) out += ansi.c256(61)("■");
+    else if (dist === 3) out += ansi.c256(239)("▪");
+    else out += ansi.c256(237)("·");
+  }
+  return out;
+}
+
 export function stripAnsi(str = "") {
   return String(str).replace(/\x1b\[[0-9;]*m/g, "");
 }

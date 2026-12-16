@@ -7,7 +7,7 @@ import {
   expandPastes,
   wrapInputLines,
 } from "../src/ui/promptInput.js";
-import { colorizeAssistantText, renderLocAiLogo, renderPanelRow, renderSessionHeader, renderUserMessageCard, stripAnsi } from "../src/ui/ansi.js";
+import { colorizeAssistantText, renderLocAiLogo, renderPanelRow, renderScannerBar, renderSessionHeader, renderUserMessageCard, stripAnsi } from "../src/ui/ansi.js";
 
 test("shouldCollapsePaste collapses multi-line or long text but keeps short single-line inline", () => {
   assert.equal(shouldCollapsePaste("merhaba dünya"), false);
@@ -66,4 +66,10 @@ test("renderPanelRow preserves exact visible width and renderLocAiLogo returns 5
 
   const sample = 'test.txt dosyası oluşturuldu ve içine "Bu bir denemedir" yazıldı.';
   assert.equal(stripAnsi(colorizeAssistantText(sample)), sample);
+
+  const f0 = stripAnsi(renderScannerBar(0, 8));
+  const f3 = stripAnsi(renderScannerBar(3, 8));
+  assert.equal(f0.length, 8);
+  assert.equal(f3.length, 8);
+  assert.notEqual(f0, f3);
 });

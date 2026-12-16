@@ -12,7 +12,7 @@ import { confirmAction } from "../safety/confirm.js";
 import { RepetitionLoopGuard, detectTextRepetition } from "../safety/guards.js";
 import { getSafePath } from "../safety/sandbox.js";
 import { extractDocumentText, isDocumentPath } from "../tools/documentText.js";
-import { ansi, colorizeAssistantText } from "../ui/ansi.js";
+import { ansi, colorizeAssistantText, renderScannerBar } from "../ui/ansi.js";
 import { extractImagePathsFromText } from "../ui/clipboardImage.js";
 import { ChatHistory } from "./history.js";
 import { prepareContext, truncateToolOutput } from "./context.js";
@@ -515,33 +515,49 @@ export class AgentLoop {
       let spinnerActive = false;
       let repetitionAborted = false;
       const isTTY = Boolean(process.stdout.isTTY);
-      const spinnerChars = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-      // Ollama ilk baytı gönderene kadar (model yükleme + büyük istem işleme) sessiz kalır;
-      // kullanıcıya takılmış gibi görünmemesi için geçen süreyi ve gerçek istem boyutunu bildir.
-      const promptTokens = Math.max(1, Math.round(JSON.stringify(prepared).length / 3.5));
-      const waitStartedAt = Date.now();
-      let waitNotice = null;
-      if (!this.quiet) {
-        waitNotice = setInterval(() => {
-          const secs = Math.round((Date.now() - waitStartedAt) / 1000);
-          const slowHint =
-            secs >= 60 ? " · model yükleniyor veya istem CPU'da işleniyor; Ctrl+C ile iptal" : "";
-          const msg = `⏳ yanıt bekleniyor (${secs} sn · istem ~${promptTokens} token / pencere ${this.activeNumCtx} token)${slowHint}`;
+      const startScanner = (labelFn) => {
+        if (this.quiet) return () => {};
+        const started = Date.now();
+        let frame = 0;
+        let timer = null;
+        const draw = () => {
+          const secs = ((Date.now() - started) / 1000).toFixed(1);
+          const bar = renderScannerBar(frame++);
+          const label = labelFn(secs);
           if (isTTY) {
-            process.stdout.write(`\r\x1b[K  ${ansi.dim(msg)}`);
+            process.stdout.write(`\r\x1b[K  ${bar}  ${ansi.dim(label)}`);
             spinnerActive = true;
-          } else {
-            console.log(`  ${ansi.dim(msg)}`);
           }
-        }, 10000);
-      }
+        };
+        if (isTTY) {
+          draw();
+          timer = setInterval(draw, 90);
+        }
+        return () => {
+          if (timer) {
+            clearInterval(timer);
+            timer = null;
+          }
+          if (spinnerActive && isTTY) {
+            process.stdout.write("\r\x1b[K");
+            spinnerActive = false;
+          }
+        };
+      };
+
+      const promptTokens = Math.max(1, Math.round(JSON.stringify(prepared).length / 3.5));
+      let stopWaitScanner = startScanner((secs) => {
+        const s = Number(secs);
+        const slowHint = s >= 60 ? " · model yükleniyor; Ctrl+C ile iptal" : "";
+        return `düşünüyor... (${secs}s · ~${promptTokens} token)${slowHint}`;
+      });
 
       try {
         for await (const chunk of filterThinkingStream(this._streamModel(prepared))) {
-          if (waitNotice) {
-            clearInterval(waitNotice);
-            waitNotice = null;
+          if (stopWaitScanner) {
+            stopWaitScanner();
+            stopWaitScanner = null;
           }
           rawOutput += chunk;
           tokenCount++;
@@ -575,12 +591,12 @@ export class AgentLoop {
                 process.stdout.write("\n");
               }
             }
-            const sp = spinnerChars[tokenCount % spinnerChars.length];
+            const bar = renderScannerBar(Math.floor(tokenCount / 2));
             if (isTTY) {
-              process.stdout.write(`\r\x1b[K  ${sp} ${ansi.boldCyan(`⚡ Kod / Araç çağrısı üretiliyor (${tokenCount} parça)...`)}`);
+              process.stdout.write(`\r\x1b[K  ${bar}  ${ansi.dim(`araç çağrısı hazırlanıyor (${tokenCount} parça)...`)}`);
               spinnerActive = true;
             } else if (!spinnerActive || tokenCount % 30 === 0) {
-              console.log(`  ${sp} ${ansi.boldCyan(`⚡ Kod / Araç çağrısı üretiliyor (${tokenCount} parça)...`)}`);
+              console.log(`  ${bar}  ${ansi.dim(`araç çağrısı hazırlanıyor (${tokenCount} parça)...`)}`);
               spinnerActive = true;
             }
           } else {
@@ -609,9 +625,9 @@ export class AgentLoop {
           }
         }
       } finally {
-        if (waitNotice) {
-          clearInterval(waitNotice);
-          waitNotice = null;
+        if (stopWaitScanner) {
+          stopWaitScanner();
+          stopWaitScanner = null;
         }
       }
 
@@ -821,6 +837,7 @@ export class AgentLoop {
         }
 
         let result;
+        const stopToolScanner = startScanner((secs) => `${tool.name} çalışıyor... (${secs}s)`);
         try {
           result = await tool.run(call.args || {});
           if (tool.name === "write_file" || tool.name === "edit_file") {
@@ -833,6 +850,8 @@ export class AgentLoop {
           }
         } catch (err) {
           result = `Error executing '${tool.name}': ${err.message}`;
+        } finally {
+          stopToolScanner();
         }
 
         // Yazma/düzenleme başarılıysa kodu ÇALIŞTIRMADAN sözdizimini kontrol et; sonucu araç çıktısına ekle.
