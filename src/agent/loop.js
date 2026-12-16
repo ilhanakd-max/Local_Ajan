@@ -12,7 +12,7 @@ import { confirmAction } from "../safety/confirm.js";
 import { RepetitionLoopGuard, detectTextRepetition } from "../safety/guards.js";
 import { getSafePath } from "../safety/sandbox.js";
 import { extractDocumentText, isDocumentPath } from "../tools/documentText.js";
-import { ansi, colorizeAssistantText, renderScannerBar } from "../ui/ansi.js";
+import { ansi, colorizeAssistantText, renderScannerBar, truncateVisible } from "../ui/ansi.js";
 import { extractImagePathsFromText } from "../ui/clipboardImage.js";
 import { ChatHistory } from "./history.js";
 import { prepareContext, truncateToolOutput } from "./context.js";
@@ -526,7 +526,9 @@ export class AgentLoop {
           const bar = renderScannerBar(frame++);
           const label = labelFn(secs);
           if (isTTY) {
-            process.stdout.write(`\r\x1b[K  ${bar}  ${ansi.dim(label)}`);
+            const maxCols = Math.max(20, (process.stdout.columns || 80) - 2);
+            const line = truncateVisible(`  ${bar}  ${ansi.dim(label)}`, maxCols);
+            process.stdout.write(`\r\x1b[K${line}`);
             spinnerActive = true;
           }
         };
@@ -593,7 +595,12 @@ export class AgentLoop {
             }
             const bar = renderScannerBar(Math.floor(tokenCount / 2));
             if (isTTY) {
-              process.stdout.write(`\r\x1b[K  ${bar}  ${ansi.dim(`araç çağrısı hazırlanıyor (${tokenCount} parça)...`)}`);
+              const maxCols = Math.max(20, (process.stdout.columns || 80) - 2);
+              const line = truncateVisible(
+                `  ${bar}  ${ansi.dim(`araç çağrısı hazırlanıyor (${tokenCount} parça)...`)}`,
+                maxCols
+              );
+              process.stdout.write(`\r\x1b[K${line}`);
               spinnerActive = true;
             } else if (!spinnerActive || tokenCount % 30 === 0) {
               console.log(`  ${bar}  ${ansi.dim(`araç çağrısı hazırlanıyor (${tokenCount} parça)...`)}`);
