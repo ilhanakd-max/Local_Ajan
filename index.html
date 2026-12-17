@@ -172,7 +172,7 @@
     <div class="container nav">
       <div class="brand">
         <img src="assets/locai-icon.png" alt="LocAi" />
-        <span>LocAi <span style="color:var(--cyan);font-size:0.85rem;">v0.6.0-js</span></span>
+        <span>LocAi <span id="nav-version" style="color:var(--cyan);font-size:0.85rem;">v0.6.0-js</span></span>
       </div>
       <div class="nav-right">
         <nav class="nav-links">
@@ -315,6 +315,15 @@ locai</pre>
         </tbody>
       </table>
     </section>
+
+    <section id="updates">
+      <h2 data-i18n="upd_title">Recent Updates (Live from GitHub)</h2>
+      <p class="section-desc" data-i18n="upd_desc">Automatically synced from the repository — no manual site edits required.</p>
+      <div id="repo-meta" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;"></div>
+      <div id="updates-list" class="card" style="padding:18px 22px;">
+        <p style="color:var(--muted);" data-i18n="upd_loading">Loading latest commits from GitHub...</p>
+      </div>
+    </section>
   </main>
 
   <footer>
@@ -393,6 +402,12 @@ locai`,
         c_ponytail: "Toggle minimalist coding mode (zero over-engineering)",
         c_session: "Save or restore conversation sessions",
         c_exit: "Exit the CLI cleanly",
+        upd_title: "Recent Updates (Live from GitHub)",
+        upd_desc: "Automatically synced from the repository — no manual site edits required.",
+        upd_loading: "Loading latest commits from GitHub...",
+        upd_empty: "Unable to load live commits right now. View all updates on GitHub.",
+        upd_stars: "Stars",
+        upd_updated: "Last push",
         footer_text: "LocAi v0.6.0-js • MIT License •",
         hero_img: "assets/nodejs_cli_preview_en.png",
         agent_img: "assets/locai_agent_preview_en.png",
@@ -465,6 +480,12 @@ locai`,
         c_ponytail: "Minimalist kodlama modunu (sıfır aşırı mühendislik) açar/kapatır",
         c_session: "Oturumu kaydeder veya geri yükler",
         c_exit: "Uygulamadan temiz şekilde çıkış yapar",
+        upd_title: "Son Güncellemeler (GitHub'dan Canlı)",
+        upd_desc: "Doğrudan repodan otomatik çekilir — siteyi ayrıca düzenlemeniz gerekmez.",
+        upd_loading: "GitHub'dan son güncellemeler yükleniyor...",
+        upd_empty: "Canlı commit listesi şu an alınamadı. Tüm güncellemeleri GitHub üzerinden görebilirsiniz.",
+        upd_stars: "Yıldız",
+        upd_updated: "Son güncelleme",
         footer_text: "LocAi v0.6.0-js • MIT Lisansı •",
         hero_img: "assets/nodejs_cli_preview.png",
         agent_img: "assets/locai_agent_preview.png",
@@ -502,6 +523,111 @@ locai`,
       try {
         localStorage.setItem("locai_lang", lang);
       } catch {}
+      if (window.__locaiRepoData) {
+        renderRepoUpdates(window.__locaiRepoData, lang);
+      }
+    }
+
+    let liveVersionTag = "v0.6.0-js";
+
+    function applyVersionTag(verTag) {
+      liveVersionTag = verTag;
+      const navVer = document.getElementById("nav-version");
+      if (navVer) navVer.textContent = verTag;
+      for (const langKey of ["en", "tr"]) {
+        for (const field of ["_title", "hero_subtitle", "scr_title", "footer_text"]) {
+          if (typeof I18N[langKey][field] === "string") {
+            I18N[langKey][field] = I18N[langKey][field].replace(/v\d+\.\d+\.\d+-js/g, verTag);
+          }
+        }
+      }
+      const curLang = document.documentElement.lang === "tr" ? "tr" : "en";
+      applyLang(curLang);
+    }
+
+    function escapeHtml(s) {
+      return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function renderRepoUpdates(data, lang) {
+      const dict = I18N[lang] || I18N.en;
+      const metaEl = document.getElementById("repo-meta");
+      const listEl = document.getElementById("updates-list");
+      if (!metaEl || !listEl) return;
+
+      const pills = [`<span class="badge" style="margin:0;">📦 ${escapeHtml(liveVersionTag)}</span>`];
+      if (data.repo) {
+        if (typeof data.repo.stargazers_count === "number") {
+          pills.push(`<span class="badge" style="margin:0;">⭐ ${dict.upd_stars}: ${data.repo.stargazers_count}</span>`);
+        }
+        if (data.repo.pushed_at) {
+          const dt = new Date(data.repo.pushed_at).toLocaleDateString(lang === "tr" ? "tr-TR" : "en-US", {
+            year: "numeric",
+            month: "short",
+            day: "numeric",
+          });
+          pills.push(`<span class="badge" style="margin:0;">🕒 ${dict.upd_updated}: ${escapeHtml(dt)}</span>`);
+        }
+      }
+      metaEl.innerHTML = pills.join("");
+
+      if (!Array.isArray(data.commits) || !data.commits.length) {
+        listEl.innerHTML = `<p style="color:var(--muted);">${escapeHtml(dict.upd_empty)} <a href="https://github.com/ilhanakd-max/Local_Ajan/commits/main" target="_blank" rel="noopener">GitHub</a></p>`;
+        return;
+      }
+
+      const items = data.commits.slice(0, 5).map((c) => {
+        const msg = escapeHtml((c.commit?.message || "").split("\n")[0]);
+        const sha = escapeHtml((c.sha || "").slice(0, 7));
+        const url = escapeHtml(c.html_url || "https://github.com/ilhanakd-max/Local_Ajan/commits/main");
+        const dateStr = c.commit?.author?.date
+          ? new Date(c.commit.author.date).toLocaleDateString(lang === "tr" ? "tr-TR" : "en-US", { month: "short", day: "numeric" })
+          : "";
+        return `<li style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border);list-style:none;">
+          <span><a href="${url}" target="_blank" rel="noopener"><code>${sha}</code></a> ${msg}</span>
+          <span style="color:var(--muted);white-space:nowrap;font-size:0.85rem;">${escapeHtml(dateStr)}</span>
+        </li>`;
+      });
+      listEl.innerHTML = `<ul style="margin:0;padding:0;">${items.join("")}</ul>`;
+    }
+
+    async function syncFromRepo() {
+      try {
+        const pkgRes = await fetch("./package.json", { cache: "no-store" });
+        if (pkgRes.ok) {
+          const pkg = await pkgRes.json();
+          if (pkg?.version) applyVersionTag(`v${pkg.version}-js`);
+        }
+      } catch {}
+
+      const cacheKey = "locai_gh_cache_v1";
+      try {
+        const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
+        if (cached && Date.now() - cached.ts < 10 * 60 * 1000) {
+          window.__locaiRepoData = cached.data;
+          renderRepoUpdates(cached.data, document.documentElement.lang === "tr" ? "tr" : "en");
+          return;
+        }
+      } catch {}
+
+      try {
+        const [repoRes, commitsRes] = await Promise.all([
+          fetch("https://api.github.com/repos/ilhanakd-max/Local_Ajan"),
+          fetch("https://api.github.com/repos/ilhanakd-max/Local_Ajan/commits?per_page=5"),
+        ]);
+        const repo = repoRes.ok ? await repoRes.json() : null;
+        const commits = commitsRes.ok ? await commitsRes.json() : [];
+        const data = { repo, commits };
+        window.__locaiRepoData = data;
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), data }));
+        } catch {}
+        renderRepoUpdates(data, document.documentElement.lang === "tr" ? "tr" : "en");
+      } catch {
+        const fallback = { repo: null, commits: [] };
+        window.__locaiRepoData = fallback;
+        renderRepoUpdates(fallback, document.documentElement.lang === "tr" ? "tr" : "en");
+      }
     }
 
     document.querySelectorAll(".lang-btn").forEach((btn) => {
@@ -514,6 +640,7 @@ locai`,
       if (saved === "tr" || saved === "en") initialLang = saved;
     } catch {}
     applyLang(initialLang);
+    syncFromRepo();
   </script>
 </body>
 </html>
