@@ -80,6 +80,7 @@ locai
 | `Shift+Tab` | Standart / ponytail minimalist mod arasında geçiş |
 | `Ctrl+V` | Panodaki görüntüyü prompt'a yapıştır (Vision modelleri) |
 | `/autorollover [on\|off]` | Otomatik bağlam sıfırlama ve devam etmeyi aç/kapat |
+| `/selfreview [on\|off]` | Kod yazma sonrası otomatik öz-denetimi aç/kapat |
 | `/resume` | Son kaydedilen checkpoint'ten devam et |
 | `/model [ad]` | Model listesi veya doğrudan model değiştirme |
 | `/log` / `/log clear` | Küçük model çalışma günlüğünü görüntüle / temizle |
@@ -112,7 +113,7 @@ LocAi is a **zero-dependency Node.js (ESM)** local AI coding agent engineered sp
 git clone https://github.com/ilhanakd-max/Local_Ajan.git
 cd Local_Ajan
 npm link          # installs global `locai`, `lokal-ajan`, `localajan`
-locai --version   # LocAi (Node.js) v0.5.0-js
+locai --version   # LocAi (Node.js) v0.6.0-js
 locai
 ```
 
@@ -123,7 +124,7 @@ locai
 - **Dynamic Ollama `num_ctx` Auto-Scaling**: Automatically scales context (`4K → 8K / 16K / 32K`) based on workspace size and prompt load.
 - **Interactive Orchestrator (`Ctrl+P`) & `/nothink` Mode**: Start/Cancel Brain + Worker 2-step selection from `Ctrl+P`, and toggle `<think>` suppression with `/nothink` or `--nothink`.
 - **Tool-Call Repair & Guards**: Handles malformed XML/JSON tool tags, tool/arg aliases (`src/agent/repair.js`), closest-line hints on failed `edit_file`, `keepTail` shell output truncation, hallucinated write/edit nudges, and `RepetitionLoopGuard`.
-- **Tests**: Run `npm test` (90 unit tests via Node's built-in `node --test` runner).
+- **Tests**: Run `npm test` (97 unit tests via Node's built-in `node --test` runner).
 
 ---
 

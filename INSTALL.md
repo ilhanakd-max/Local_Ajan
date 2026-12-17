@@ -1,4 +1,4 @@
-# 📦 LocAi Kurulum Kılavuzu / Installation Guide (Node.js v0.5.0-js)
+# 📦 LocAi Kurulum Kılavuzu / Installation Guide (Node.js v0.6.0-js)
 
 **LocAi**, sıfır harici npm bağımlılığına sahip saf **Node.js (ESM)** tabanlı yerel AI kodlama ajanıdır. Windows, macOS ve Linux üzerinde çalışır.
 
@@ -10,7 +10,7 @@
 
 1. **Node.js 22+** (`node -v` ile doğrulayın) — [nodejs.org](https://nodejs.org/)
 2. **Ollama** (yerel modeller için) — [ollama.ai](https://ollama.ai/)
-   - İsteğe bağlı bulut sağlayıcılar: **OpenRouter**, **Groq**, **NVIDIA NIM**, **NineRouter**
+   - İsteğe bağlı bulut sağlayıcılar: **EVREN** (`evren/deepseek-v4.1-flash`), **OpenRouter**, **Groq**, **NVIDIA NIM**, **NineRouter**
 3. *(İsteğe bağlı)* **poppler-utils** (`pdftotext`): `read_file` aracının `.pdf` dosyalarını doğrudan okuyabilmesi için:
    - Ubuntu/Debian: `sudo apt install poppler-utils`
    - macOS: `brew install poppler`
@@ -86,7 +86,7 @@ locai
 
 | Seçenek | Açıklama |
 |---|---|
-| `-m, --model <ad>` | Kullanılacak model (örn. `qwen3:1.7b`, `openrouter/free`, `groq/...`) |
+| `-m, --model <ad>` | Kullanılacak model (örn. `qwen3:1.7b`, `evren/deepseek-v4.1-flash`, `openrouter/free`, `groq/...`) |
 | `-w, --worker <ad>` | Orkestratör modu için alt-işçi (worker) modeli |
 | `--host <url>` | Ollama adresi (varsayılan: `http://localhost:11434`) |
 | `--workdir <dizin>` | Çalışma dizini (varsayılan: mevcut dizin) |
@@ -94,8 +94,11 @@ locai
 | `-y, --auto-confirm` | Dosya yazma/düzenleme ve shell komutlarını otomatik onayla (**varsayılan: açık**) |
 | `--no-auto-confirm` | Her yazma/shell işlemi öncesi kullanıcı onayı iste |
 | `--ponytail` | Minimalist kodlama modu (sıfır aşırı mühendislik) |
+| `--nothink` | Düşünme (`<think>`) modunu kapat (`/no_think`) |
+| `--no-auto-rollover` | Bağlam dolduğunda otomatik checkpoint & sıfırlamayı kapat (varsayılan: açık) |
+| `--no-self-review` | Kod yazma sonrası otomatik öz-denetimi kapat (varsayılan: açık) |
 | `--session <ad>` | Kayıtlı oturumu yükle |
-| `-v, --version` | Sürüm bilgisini göster (`LocAi (Node.js) v0.5.0-js`) |
+| `-v, --version` | Sürüm bilgisini göster (`LocAi (Node.js) v0.6.0-js`) |
 | `-h, --help` | Yardım mesajını göster |
 
 ---
@@ -112,20 +115,25 @@ LOCAI_OLLAMA_TIMEOUT_MS=3600000 locai
 echo 'ollama_timeout = 3600' >> ~/.config/lokal-ajan/config.toml
 ```
 
-> CPU'da 4B ve üzeri modellerde büyük belgeler 10-30 dakika sürebilir. Bekleme sırasında
-> terminalde geçen süre ve istem boyutu gösterilir; `Ctrl+C` ile iptal edebilirsiniz.
-> Zaman aşımından sonra Ollama arka planda hesaplamaya devam edebilir; `ollama ps` ile
-> kontrol edin. Daha hızlı sonuç için `qwen3:1.7b` gibi daha küçük bir model kullanın.
+> CPU'da 4B ve üzeri modellerde büyük belgeler uzun sürebilir. Zaman aşımı veya aşırı yük durumunda
+> **Auto-Rollover** açıksa LocAi otomatik olarak bağlam penceresini bir alt kademeye düşürür,
+> `.locai/checkpoint.json` kaydı alır ve işi yarım bırakmadan kaldığı yerden devam eder.
+> Zaman aşımından sonra Ollama arka planda hesaplamaya devam edebilir; `ollama ps` ile kontrol edin.
 
 ---
 
 ## 💬 Etkileşimli REPL Komutları & Kısayollar
 
 - **`Ctrl+P`**: Etkileşimli ok tuşlu model seçiciyi açar
+- **`Shift+Tab`**: Standart / ponytail minimalist mod arasında geçiş yapar
+- **`Ctrl+V`**: Panodaki görüntüyü prompt'a yapıştırır (Vision modelleri için)
 - **OpenCode Tarzı Yapıştırma**: Çok satırlı veya uzun metin yapıştırıldığında otomatik olarak `[Pasted #1 ~N lines]` pill'ine dönüşür; `Enter` ile gönderildiğinde tam metne açılır
 - **Dosya Sürükle-Bırak**: Terminale bir dosya yolu bıraktığınızda (örn. `'/yol/Plan.md'`) dosya içeriği otomatik olarak mesaja eklenir (`.pdf` ve `.xlsx/.xls/.ods` dahil)
 - `/help`: Tüm komutları listeler
 - `/model [ad]`: Model seçiciyi açar veya model değiştirir
+- `/autorollover [on|off]`: Bağlam dolduğunda otomatik sıfırlama & devam etmeyi açar/kapatır
+- `/selfreview [on|off]`: Kod yazma sonrası otomatik öz-denetimi açar/kapatır
+- `/resume`: Son kaydedilen checkpoint'ten devam eder
 - `/log [clear]`: Küçük modeller için tutulan çalışma günlüğünü (`.locai/worklog.jsonl`) gösterir veya temizler
 - `/ponytail`: Minimalist kodlama modunu açar/kapatır
 - `/save <ad>` / `/load <ad>` / `/sessions`: Oturumları kaydeder, yükler veya listeler
