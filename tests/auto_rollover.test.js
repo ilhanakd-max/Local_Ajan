@@ -13,6 +13,7 @@ import {
 } from "../src/agent/checkpoint.js";
 import { AgentLoop } from "../src/agent/loop.js";
 import { loadConfig } from "../src/config.js";
+import { getMaxAutoCtxForModel, getProfileForModel } from "../src/llm/modelProfiles.js";
 
 test("shouldRollover respects message count and token threshold", () => {
   const shortMsgs = [
@@ -166,6 +167,82 @@ test("loadConfig defaults auto_rollover to true and respects false", () => {
     assert.equal(customCfg.auto_rollover, false);
     assert.equal(customCfg.rollover_threshold, 0.7);
     assert.equal(customCfg.max_rollovers, 3);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("4B local models cap auto ctx at 16384 and limit max_tool_output to 8000", () => {
+  const model = "hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M-ctx32768";
+  assert.equal(getMaxAutoCtxForModel(model), 16384);
+  assert.equal(getProfileForModel(model).max_tool_output, 8000);
+});
+
+test("AgentLoop automatically recovers from Ollama timeout by stepping down ctx and resuming", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "locai-timeout-rec-"));
+  let callIndex = 0;
+  const observedCtxs = [];
+  let sawChunkHint = false;
+
+  try {
+    const agent = new AgentLoop({
+      modelName: "qwen3:4b",
+      workdir: tmpDir,
+      autoConfirm: true,
+      quiet: true,
+      autoRollover: true,
+      streamFn: async function* ({ numCtx, messages }) {
+        observedCtxs.push(numCtx);
+        callIndex += 1;
+        if (callIndex === 1) {
+          yield '<tool_call>{"name":"write_file","arguments":{"path":"out.txt","content":"part1"}}</tool_call>';
+          return;
+        }
+        if (callIndex === 2) {
+          throw new Error("Ollama 1801 sn içinde yanıt vermedi (http://localhost:11434/api/chat).");
+        }
+        sawChunkHint = messages.some((m) => String(m.content || "").includes("start_line/end_line"));
+        yield "Görev başarıyla tamamlandı.";
+      },
+    });
+
+    const out = await agent.runTurn("Büyük dosyaları işle");
+    assert.equal(out, "Görev başarıyla tamamlandı.");
+    assert.equal(agent.rolloverCount, 1);
+    assert.equal(observedCtxs[0], 16384);
+    assert.equal(observedCtxs[2], 8192);
+    assert.equal(sawChunkHint, true);
+    assert.equal(loadCheckpoint(tmpDir), null);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("AgentLoop with autoRollover=false rethrows timeout but still saves checkpoint for /resume", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "locai-timeout-off-"));
+  let callIndex = 0;
+
+  try {
+    const agent = new AgentLoop({
+      modelName: "qwen3:4b",
+      workdir: tmpDir,
+      autoConfirm: true,
+      quiet: true,
+      autoRollover: false,
+      streamFn: async function* () {
+        callIndex += 1;
+        if (callIndex === 1) {
+          yield '<tool_call>{"name":"write_file","arguments":{"path":"out.txt","content":"part1"}}</tool_call>';
+          return;
+        }
+        throw new Error("Ollama 1801 sn içinde yanıt vermedi");
+      },
+    });
+
+    await assert.rejects(() => agent.runTurn("Büyük dosyaları işle"), /yanıt vermedi/);
+    const cp = loadCheckpoint(tmpDir);
+    assert.ok(cp);
+    assert.deepEqual(cp.modifiedFiles, ["out.txt"]);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

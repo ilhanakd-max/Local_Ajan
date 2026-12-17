@@ -453,18 +453,20 @@ export class AgentLoop {
     let rolloversInTurn = 0;
     let stepsSinceRollover = 0;
     let progressSinceLastRollover = 0;
+    let ctxCapOverride = null;
     const maxTotalSteps = this.maxSteps * (Math.max(0, this.maxRollovers) + 1);
 
     for (let step = 0; step < maxTotalSteps && stepsSinceRollover < this.maxSteps; step++, stepsSinceRollover++) {
       const workLogSummary = this.workLog.formatForPrompt(12);
       const msgs = this.history.getMessages();
       const messagesChars = msgs.reduce((acc, m) => acc + (m.content?.length || 0), 0) + workLogSummary.length;
-      const nextCtx = resolveDynamicNumCtx({
+      const rawNextCtx = resolveDynamicNumCtx({
         modelName: this.modelName,
         baseNumCtx: this.profile.num_ctx,
         workspaceStats: this.workspaceStats,
         messagesChars,
       });
+      const nextCtx = ctxCapOverride ? Math.min(rawNextCtx, ctxCapOverride) : rawNextCtx;
       if (nextCtx > this.activeNumCtx) {
         if (!this.quiet) {
           console.log(ansi.dim(`  ⚡ Bağlam penceresi otomatik artırıldı: ${this.activeNumCtx} → ${nextCtx} token`));
@@ -571,6 +573,7 @@ export class AgentLoop {
         return `düşünüyor... (${secs}s · ~${promptTokens} tok)`;
       });
 
+      let streamRecovered = false;
       try {
         for await (const chunk of filterThinkingStream(this._streamModel(prepared))) {
           if (stopWaitScanner) {
@@ -647,12 +650,59 @@ export class AgentLoop {
             }
           }
         }
+      } catch (streamErr) {
+        if (stopWaitScanner) {
+          stopWaitScanner();
+          stopWaitScanner = null;
+        }
+        const errMsg = String(streamErr?.message || "");
+        const isRecoverableOverload = /yanıt vermedi|timeout|context length|too long|out of memory|exceeds/i.test(errMsg);
+        const checkpoint = {
+          goal: String(userInput || "").slice(0, 1200),
+          rolloverCount: rolloversInTurn + 1,
+          modifiedFiles: [...modifiedFiles],
+          recentActions: this.workLog.getEntries(12),
+          lastError: "Önceki istek bağlam büyüklüğü nedeniyle zaman aşımına uğradı. Büyük dosyaları (PDF/Excel) tek seferde değil start_line/end_line ile parça parça oku.",
+          workspaceFiles: workspaceSnapshot(this.workdir),
+        };
+        if (isRecoverableOverload && this.autoRollover && rolloversInTurn < this.maxRollovers) {
+          const prevCtx = this.activeNumCtx;
+          const nextLowerCtx =
+            prevCtx > 16384 ? 16384 : prevCtx > 8192 ? 8192 : Math.max(4096, Math.floor(prevCtx / 2));
+          this.activeNumCtx = nextLowerCtx;
+          ctxCapOverride = nextLowerCtx;
+          rolloversInTurn += 1;
+          this.rolloverCount += 1;
+          saveCheckpoint(this.workdir, checkpoint);
+          this.workLog.add(
+            "CHECKPOINT",
+            `Zaman aşımı/aşırı yük kurtarma (#${rolloversInTurn}): pencere ${prevCtx} → ${nextLowerCtx}`
+          );
+          this.history.clear();
+          this.history.addUser(buildResumePrompt(checkpoint));
+          stepsSinceRollover = 0;
+          progressSinceLastRollover = 1;
+          streamRecovered = true;
+          if (!this.quiet) {
+            console.log(
+              ansi.boldCyan(
+                `\n  ↻ Model zaman aşımına uğradı / bağlam aşırı yüklendi — pencere ${prevCtx} → ${nextLowerCtx} token'a düşürüldü, durum kaydedildi ve kaldığı yerden devam ediliyor (#${rolloversInTurn}/${this.maxRollovers})...\n`
+              )
+            );
+          }
+        } else {
+          if (hasWrittenFile || modifiedFiles.size > 0 || step > 0) {
+            saveCheckpoint(this.workdir, checkpoint);
+          }
+          throw streamErr;
+        }
       } finally {
         if (stopWaitScanner) {
           stopWaitScanner();
           stopWaitScanner = null;
         }
       }
+      if (streamRecovered) continue;
 
       if (!this.quiet) {
         if (spinnerActive) {
