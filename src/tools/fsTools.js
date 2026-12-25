@@ -134,7 +134,7 @@ export class ReadFileTool {
     }
 
     if (!fs.existsSync(safePath)) {
-      return `Error: File '${targetPath}' does not exist.`;
+      return `Error: File '${targetPath}' does not exist. If you need to CREATE '${targetPath}', call write_file({"path": "${targetPath}", "content": "..."}) directly — do NOT ask the user for the file. Otherwise call list_dir to see existing files.`;
     }
 
     try {
@@ -247,7 +247,7 @@ export class EditFileTool {
     }
 
     if (!fs.existsSync(safePath)) {
-      return `Error: File '${targetPath}' does not exist.`;
+      return `Error: File '${targetPath}' does not exist. If you need to CREATE '${targetPath}', call write_file({"path": "${targetPath}", "content": "..."}) directly — do NOT ask the user for the file. Otherwise call list_dir to see existing files.`;
     }
 
     try {

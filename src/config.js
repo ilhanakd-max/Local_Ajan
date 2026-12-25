@@ -141,7 +141,7 @@ export function loadConfig(customPath = null) {
       provider: data.embedding_provider || "ollama",
       model: data.embedding_model || "hf.co/nomic-ai/nomic-embed-text-v2-moe-GGUF:Q4_K_M",
       auto_install: data.embedding_auto_install ?? true,
-      auto_index: data.embedding_auto_index ?? true,
+      auto_index: data.embedding_auto_index ?? false,
       background_indexing: data.embedding_background_indexing ?? true,
       max_chunk_tokens: Number(data.embedding_max_chunk_tokens ?? 450),
       retrieval_top_k: Number(data.embedding_retrieval_top_k ?? 5),

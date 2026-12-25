@@ -1,6 +1,6 @@
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
-import { ansi, renderPanelRow, stripAnsi, truncateVisible } from "./ansi.js";
+import { ansi, padRightVisible, renderPanelRow, stripAnsi, truncateVisible } from "./ansi.js";
 import {
   formatImageToken,
   readClipboardImage,
@@ -216,7 +216,7 @@ export async function readPromptInput({
       const hintLeft = p.hintLeft || "";
       const hintRight = p.hintRight || "";
       const gap = Math.max(2, width - stripAnsi(hintLeft).length - stripAnsi(hintRight).length);
-      rows.push(`${leftPad}${hintLeft}${" ".repeat(gap)}${hintRight}`);
+      rows.push(`${leftPad}${padRightVisible(truncateVisible(`${hintLeft}${" ".repeat(gap)}${hintRight}`, width), width)}`);
 
       if (p.footerLine) {
         const gapRows = Math.max(1, p.footerGapRows || 1);
@@ -229,13 +229,26 @@ export async function readPromptInput({
 
     const redraw = (isInitial = false) => {
       if (panel) {
+        const p = activePanel();
+        const { rows, inputCursorRow, inputCursorCol } = buildPanelFrame();
+        if (p?.fixedDockTop) {
+          const dockTop = Math.max(3, (output.rows || 24) - rows.length + 1);
+          let seq = "";
+          for (let i = 0; i < rows.length; i++) {
+            seq += `\x1b[${dockTop + i};1H${rows[i]}`;
+          }
+          seq += `\x1b[${dockTop + inputCursorRow};${inputCursorCol + 1}H`;
+          output.write(seq);
+          prevCursorRow = inputCursorRow;
+          prevTotalRows = rows.length;
+          return;
+        }
         if (!isInitial && prevCursorRow > 0) {
           output.write(`\x1b[${prevCursorRow}A`);
         }
         if (!isInitial) {
           output.write("\r\x1b[J");
         }
-        const { rows, inputCursorRow, inputCursorCol } = buildPanelFrame();
         output.write(rows.join("\n"));
         const rowsBelowCursor = rows.length - 1 - inputCursorRow;
         if (rowsBelowCursor > 0) {
@@ -345,6 +358,9 @@ export async function readPromptInput({
     };
 
     const handleKeySequence = (seq) => {
+      if (/^\x1b\[(?:<\d+;\d+;\d+[Mm]|M[\s\S]{0,3})$/.test(seq)) {
+        return;
+      }
       if (seq === "\x03") {
         // Ctrl+C
         if (buffer.length > 0) {
@@ -355,7 +371,7 @@ export async function readPromptInput({
           redraw();
           return;
         }
-        output.write("\n");
+        if (!activePanel()?.fixedDockTop) output.write("\n");
         finish({ type: "eof" });
         return;
       }
@@ -363,7 +379,7 @@ export async function readPromptInput({
       if (seq === "\x04") {
         // Ctrl+D on empty line -> exit
         if (buffer.length === 0) {
-          output.write("\n");
+          if (!activePanel()?.fixedDockTop) output.write("\n");
           finish({ type: "eof" });
           return;
         }
@@ -373,10 +389,12 @@ export async function readPromptInput({
       if (seq === "\x10") {
         // Ctrl+P -> model selector
         if (onCtrlP) {
-          if (panel && prevTotalRows > prevCursorRow + 1) {
-            output.write(`\x1b[${prevTotalRows - 1 - prevCursorRow}B`);
+          if (!activePanel()?.fixedDockTop) {
+            if (panel && prevTotalRows > prevCursorRow + 1) {
+              output.write(`\x1b[${prevTotalRows - 1 - prevCursorRow}B`);
+            }
+            output.write("\n");
           }
-          output.write("\n");
           finish({ type: "ctrl_p" });
         }
         return;
@@ -385,10 +403,12 @@ export async function readPromptInput({
       if (seq === "\x1b[Z") {
         // Shift+Tab -> mode toggle
         if (onShiftTab) {
-          if (panel && prevTotalRows > prevCursorRow + 1) {
-            output.write(`\x1b[${prevTotalRows - 1 - prevCursorRow}B`);
+          if (!activePanel()?.fixedDockTop) {
+            if (panel && prevTotalRows > prevCursorRow + 1) {
+              output.write(`\x1b[${prevTotalRows - 1 - prevCursorRow}B`);
+            }
+            output.write("\n");
           }
-          output.write("\n");
           finish({ type: "shift_tab" });
         }
         return;
@@ -405,10 +425,12 @@ export async function readPromptInput({
 
       if (seq === "\r" || seq === "\n") {
         // Submit
-        if (panel && prevTotalRows > prevCursorRow + 1) {
-          output.write(`\x1b[${prevTotalRows - 1 - prevCursorRow}B`);
+        if (!activePanel()?.fixedDockTop) {
+          if (panel && prevTotalRows > prevCursorRow + 1) {
+            output.write(`\x1b[${prevTotalRows - 1 - prevCursorRow}B`);
+          }
+          output.write("\n");
         }
-        output.write("\n");
         const attachedImages = [];
         let cleanedBuf = buffer;
         for (const [token, img] of images.entries()) {

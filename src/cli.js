@@ -8,7 +8,11 @@ import { isEmbeddingOnlyModel } from "./llm/modelProfiles.js";
 import { AgentLoop } from "./agent/loop.js";
 import { buildResumePrompt, estimateTokens, loadCheckpoint } from "./agent/checkpoint.js";
 import { saveSession, loadSession, listSessions } from "./agent/session.js";
+import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
+import { getSafePath } from "./safety/sandbox.js";
+import { RunShellTool } from "./tools/shellTool.js";
 import {
   ansi,
   getTermWidth,
@@ -21,9 +25,10 @@ import {
 } from "./ui/ansi.js";
 import { selectWithArrows } from "./ui/selector.js";
 import { readPromptInput } from "./ui/promptInput.js";
+import { LocAiTui } from "./ui/tui.js";
 import { checkOllamaEmbeddingStatus, ensureEmbeddingModel } from "./llm/embeddingClient.js";
 
-const VERSION = "0.6.0-js";
+const VERSION = "0.7.0-js";
 
 function printHelp() {
   console.log(`
@@ -51,6 +56,12 @@ REPL Komutları:
   /help                  Komutları listele
   /model [ad]            Model seçiciyi aç (veya Ctrl+P) / model değiştir
   /clear                 Sohbet geçmişini temizle
+  /undo                  Son turdaki dosya ve mesaj değişikliğini geri al
+  /redo                  Geri alınan son turu yeniden uygula
+  /compact               Eski araç çıktılarını sıkıştırıp bağlamı hafiflet
+  /export [dosya.md]     Sohbeti Markdown dosyası olarak dışa aktar
+  !<komut>               Modeli kullanmadan doğrudan terminal komutu çalıştır
+  @<dosya>               Dosya içeriğini isteme otomatik ekle
   /history               Mesaj sayısını ve aktif modeli göster
   /save <ad>             Oturumu kaydet
   /load <ad>             Oturumu yükle
@@ -152,7 +163,7 @@ export function pickFallbackChatModel(ollamaModels = [], preferred = "qwen3:1.7b
   return chatModels[0] || cleanPreferred || "qwen3:1.7b";
 }
 
-async function openInteractiveModelSelector(agent, config, pauseReadline) {
+async function openInteractiveModelSelector(agent, config, pauseReadline, { maxWidth = 76 } = {}) {
   const ollamaModels = await listOllamaModels(config.ollama_host);
   const modelChoices = buildModelChoices(config, ollamaModels, agent.modelName);
   if (!modelChoices.length) {
@@ -173,12 +184,12 @@ async function openInteractiveModelSelector(agent, config, pauseReadline) {
       ...modelChoices,
     ];
 
-    const chosen = await selectWithArrows("Model Seçin:", menuChoices, agent.modelName);
+    const chosen = await selectWithArrows("Model Seçin:", menuChoices, agent.modelName, { maxWidth });
     if (chosen === "__ORCHESTRATOR_MENU__") {
       const action = await selectWithArrows("Orkestratör Modu:", [
         { value: "start", label: `${ansi.boldGreen("▶ Başlat")} ${ansi.dim("(1. Beyin · 2. İşçi model seç)")}` },
         { value: "cancel", label: `${ansi.red("✕ İptal Et")} ${ansi.dim("(Orkestratör modunu kapat)")}` },
-      ]);
+      ], null, { maxWidth });
       if (action === "cancel") {
         agent.setWorkerModel(null);
         saveState({ worker_model: null });
@@ -186,7 +197,7 @@ async function openInteractiveModelSelector(agent, config, pauseReadline) {
         return;
       }
       if (action === "start") {
-        const brain = await selectWithArrows("1/2 · Beyin (Brain) Modeli Seçin:", modelChoices, agent.modelName);
+        const brain = await selectWithArrows("1/2 · Beyin (Brain) Modeli Seçin:", modelChoices, agent.modelName, { maxWidth });
         if (!brain) {
           console.log(ansi.dim("Orkestratör seçimi iptal edildi."));
           return;
@@ -195,7 +206,8 @@ async function openInteractiveModelSelector(agent, config, pauseReadline) {
         const worker = await selectWithArrows(
           "2/2 · İşçi (Worker) Modeli Seçin:",
           modelChoices,
-          agent.workerModel || brain
+          agent.workerModel || brain,
+          { maxWidth }
         );
         if (!worker) {
           console.log(ansi.dim("Orkestratör seçimi iptal edildi."));
@@ -233,6 +245,20 @@ async function openInteractiveModelSelector(agent, config, pauseReadline) {
   console.log(ansi.dim("Değiştirmek için: /model <model_adı>"));
 }
 
+export function exportHistoryToMarkdown(messages = [], { modelName = "", workdir = "" } = {}) {
+  const lines = ["# LocAi Oturum Dışa Aktarımı", ""];
+  if (modelName) lines.push(`- **Model:** \`${modelName}\``);
+  if (workdir) lines.push(`- **Dizin:** \`${workdir}\``);
+  lines.push(`- **Tarih:** ${new Date().toISOString()}`, "");
+
+  for (const msg of messages) {
+    if (!msg || msg.role === "system") continue;
+    const heading = msg.role === "user" ? "## Kullanıcı" : "## Asistan";
+    lines.push(heading, "", String(msg.content ?? "").trim(), "");
+  }
+  return lines.join("\n").trim() + "\n";
+}
+
 async function handleSlashCommand(line, agent, config, pauseReadline) {
   const parts = line.trim().split(/\s+/);
   const cmd = parts[0].toLowerCase();
@@ -246,6 +272,55 @@ async function handleSlashCommand(line, agent, config, pauseReadline) {
   if (cmd === "/clear") {
     agent.history.clear();
     console.log(ansi.green("✓ Sohbet geçmişi temizlendi."));
+    return "HANDLED";
+  }
+  if (cmd === "/undo") {
+    const res = agent.undoLastTurn();
+    if (!res.ok) {
+      console.log(ansi.yellow("Geri alınacak işlem yok."));
+      return "HANDLED";
+    }
+    const fileNote = res.restoredFiles.length
+      ? ` (${res.restoredFiles.length} dosya geri yüklendi: ${res.restoredFiles.join(", ")})`
+      : "";
+    console.log(ansi.green(`✓ Son tur geri alındı${fileNote}.`));
+    return "HANDLED";
+  }
+  if (cmd === "/redo") {
+    const res = agent.redoLastTurn();
+    if (!res.ok) {
+      console.log(ansi.yellow("Yinelenecek işlem yok."));
+      return "HANDLED";
+    }
+    const fileNote = res.restoredFiles.length
+      ? ` (${res.restoredFiles.length} dosya güncellendi: ${res.restoredFiles.join(", ")})`
+      : "";
+    console.log(ansi.green(`✓ Son tur yeniden uygulandı${fileNote}.`));
+    return "HANDLED";
+  }
+  if (cmd === "/compact") {
+    const res = agent.compactContext();
+    console.log(ansi.green(`✓ Bağlam sıkıştırıldı: ~${res.beforeTokens} → ~${res.afterTokens} token (tasarruf: ~${res.savedTokens} token).`));
+    return "HANDLED";
+  }
+  if (cmd === "/export") {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const defaultName = `locai-chat-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.md`;
+    const targetName = arg || defaultName;
+    try {
+      const safePath = getSafePath(targetName, agent.workdir);
+      fs.mkdirSync(path.dirname(safePath), { recursive: true });
+      const md = exportHistoryToMarkdown(agent.history.getMessages(), {
+        modelName: agent.modelName,
+        workdir: agent.workdir,
+      });
+      fs.writeFileSync(safePath, md, "utf8");
+      const rel = path.relative(agent.workdir, safePath) || path.basename(safePath);
+      console.log(ansi.green(`✓ Sohbet dışa aktarıldı: ${rel}`));
+    } catch (err) {
+      console.log(ansi.red(`✗ Dışa aktarma hatası: ${err.message}`));
+    }
     return "HANDLED";
   }
   if (cmd === "/history") {
@@ -413,6 +488,7 @@ async function handleSlashCommand(line, agent, config, pauseReadline) {
       return "HANDLED";
     }
     agent.history.messages = data.messages || [];
+    agent.history.compactCut = 0;
     if (data.model && !isEmbeddingOnlyModel(data.model)) agent.setModel(data.model);
     console.log(ansi.green(`✓ Oturum yüklendi: ${arg} (${agent.history.getMessages().length} mesaj)`));
     return "HANDLED";
@@ -457,28 +533,28 @@ function formatShortDir(dir) {
   return dir.startsWith(home) ? "~" + dir.slice(home.length) : dir;
 }
 
-function buildPanelConfig(agent, { isHome = false } = {}) {
+function buildPanelConfig(agent, { isHome = false, tui = null } = {}) {
   const cols = output.columns || 80;
   const rows = output.rows || 24;
-  const width = isHome ? Math.max(46, cols - 4) : Math.max(46, cols - 2);
+  const width = isHome ? Math.max(46, cols - 4) : (tui ? tui.getLayout().mainWidth : Math.max(46, cols - 2));
   const leftPad = isHome ? "  " : "";
   const accent = agent.ponytailMode ? ansi.magenta : ansi.accentBlue;
   const modeLabel = agent.ponytailMode ? "ponytail" : "standart";
 
-  let metaLine = `  ${accent("Build")} ${ansi.gray("·")} ${ansi.boldWhite(agent.modelName)} ${ansi.gray(modeLabel)}`;
+  let metaLine = `  ${accent(agent.ponytailMode ? "Ponytail" : "Build")} ${ansi.gray("·")} ${ansi.boldWhite(agent.modelName)} ${ansi.gray(modeLabel)}`;
   if (agent.workerModel) metaLine += ` ${ansi.gray("·")} ${ansi.yellow(`orch:${agent.workerModel}`)}`;
   if (agent.nothinkMode) metaLine += ` ${ansi.gray("·")} ${ansi.cyan("nothink")}`;
 
   const hintLeft = ansi.gray(formatShortDir(agent.workdir));
   let hintRight;
   if (isHome) {
-    hintRight = `${ansi.boldWhite("shift+tab")} ${ansi.gray("mod")}   ${ansi.boldWhite("ctrl+p")} ${ansi.gray("modeller")}`;
+    hintRight = `${ansi.boldWhite("shift+tab")} ${ansi.gray("mod")}   ${ansi.boldWhite("ctrl+p")} ${ansi.gray("komutlar")}`;
   } else {
     const usedTokens = estimateTokens(agent.history.getMessages());
     const maxCtx = Math.max(1, agent.activeNumCtx || 4096);
     const pct = Math.min(100, Math.round((usedTokens / maxCtx) * 100));
     const kStr = `${(usedTokens / 1000).toFixed(1)}K (${pct}%)`;
-    hintRight = `${ansi.gray(kStr)}   ${ansi.boldWhite("ctrl+p")} ${ansi.gray("modeller")}`;
+    hintRight = `${ansi.gray(kStr)}   ${ansi.boldWhite("ctrl+p")} ${ansi.gray("komutlar")}`;
   }
 
   const cfg = {
@@ -489,6 +565,7 @@ function buildPanelConfig(agent, { isHome = false } = {}) {
     metaLine,
     hintLeft,
     hintRight,
+    fixedDockTop: !isHome && tui ? tui.getLayout().dockTop : null,
   };
 
   if (isHome && input.isTTY && output.isTTY) {
@@ -504,6 +581,108 @@ function buildPanelConfig(agent, { isHome = false } = {}) {
   }
 
   return cfg;
+}
+
+async function openCommandPalette(agent, config, pauseReadline, { maxWidth = 76 } = {}) {
+  const badge = (on, onLabel = "Açık", offLabel = "Kapalı") =>
+    on ? ansi.boldGreen(`[◀ ${onLabel} ▶]`) : ansi.gray(`[◀ ${offLabel} ▶]`);
+  const items = [
+    { value: "__MODEL__", label: `Model Değiştir ${ansi.dim(`[${agent.modelName}]`)}` },
+    {
+      value: "__PONYTAIL__",
+      label: "Mod Değiştir: Build / Ponytail standart",
+      getLabel: () => `Mod: Build / Ponytail ${badge(agent.ponytailMode, "Ponytail", "Standart")}`,
+      onToggle: () => agent.setPonytailMode(!agent.ponytailMode),
+    },
+    {
+      value: "__SELFREVIEW__",
+      label: "Öz-Denetim (Self-Review)",
+      getLabel: () => `Öz-Denetim (Self-Review) ${badge(agent.selfReview)}`,
+      onToggle: () => agent.setSelfReview(!agent.selfReview),
+    },
+    {
+      value: "__NOTHINK__",
+      label: "Düşünme (<think>) nothink",
+      getLabel: () => `Düşünme (<think>) ${badge(!agent.nothinkMode)}`,
+      onToggle: () => agent.setNothinkMode(!agent.nothinkMode),
+    },
+    {
+      value: "__ROLLOVER__",
+      label: "Otomatik Bağlam Yenileme rollover",
+      getLabel: () => `Otomatik Bağlam Yenileme ${badge(agent.autoRollover)}`,
+      onToggle: () => agent.setAutoRollover(!agent.autoRollover),
+    },
+    { value: "__CLEAR__", label: "Yeni Oturum (/clear)" },
+    { value: "__UNDO__", label: "Geri Al (/undo)" },
+    { value: "__REDO__", label: "Yinele (/redo)" },
+    { value: "__COMPACT__", label: "Bağlamı Sıkıştır (/compact)" },
+    { value: "__EXPORT__", label: "Markdown Dışa Aktar (/export)" },
+    { value: "__LOG__", label: "Çalışma Günlüğü (/log)" },
+    { value: "__HELP__", label: "Yardım (/help)" },
+    { value: "__EXIT__", label: "Çıkış (/exit)" },
+  ];
+  const picked = await selectWithArrows("Komutlar (Ctrl+P)", items, null, {
+    searchable: true,
+    placeholder: "Komut ara...",
+    maxWidth,
+  });
+  if (!picked) return "HANDLED";
+  if (picked === "__MODEL__") {
+    await openInteractiveModelSelector(agent, config, pauseReadline, { maxWidth });
+    return "HANDLED";
+  }
+  if (picked === "__PONYTAIL__") {
+    agent.setPonytailMode(!agent.ponytailMode);
+    console.log(ansi.green(`✓ Ponytail modu: ${agent.ponytailMode ? "Açık" : "Kapalı"}`));
+    return "HANDLED";
+  }
+  if (picked === "__SELFREVIEW__") {
+    agent.setSelfReview(!agent.selfReview);
+    console.log(ansi.green(`✓ Öz-denetim: ${agent.selfReview ? "Açık" : "Kapalı"}`));
+    return "HANDLED";
+  }
+  if (picked === "__NOTHINK__") {
+    agent.setNothinkMode(!agent.nothinkMode);
+    console.log(ansi.green(`✓ Düşünme (<think>): ${agent.nothinkMode ? "Kapalı" : "Açık"}`));
+    return "HANDLED";
+  }
+  if (picked === "__ROLLOVER__") {
+    agent.setAutoRollover(!agent.autoRollover);
+    console.log(ansi.green(`✓ Otomatik bağlam yenileme: ${agent.autoRollover ? "Açık" : "Kapalı"}`));
+    return "HANDLED";
+  }
+  if (picked === "__CLEAR__") {
+    await handleSlashCommand("/clear", agent, config, pauseReadline);
+    return "CLEAR";
+  }
+  if (picked === "__UNDO__") {
+    await handleSlashCommand("/undo", agent, config, pauseReadline);
+    return "HANDLED";
+  }
+  if (picked === "__REDO__") {
+    await handleSlashCommand("/redo", agent, config, pauseReadline);
+    return "HANDLED";
+  }
+  if (picked === "__COMPACT__") {
+    await handleSlashCommand("/compact", agent, config, pauseReadline);
+    return "HANDLED";
+  }
+  if (picked === "__EXPORT__") {
+    await handleSlashCommand("/export", agent, config, pauseReadline);
+    return "HANDLED";
+  }
+  if (picked === "__LOG__") {
+    await handleSlashCommand("/log", agent, config, pauseReadline);
+    return "HANDLED";
+  }
+  if (picked === "__HELP__") {
+    printHelp();
+    return "HANDLED";
+  }
+  if (picked === "__EXIT__") {
+    return "EXIT";
+  }
+  return "HANDLED";
 }
 
 function renderHomeScreenHeader(agent) {
@@ -606,6 +785,7 @@ export async function main(argv = process.argv.slice(2)) {
     const data = loadSession(values.session);
     if (data && Array.isArray(data.messages)) {
       agent.history.messages = data.messages;
+      agent.history.compactCut = 0;
       if (data.model && !isEmbeddingOnlyModel(data.model)) agent.setModel(data.model);
       console.log(ansi.green(`✓ Oturum yüklendi: ${values.session}`));
     }
@@ -638,17 +818,53 @@ export async function main(argv = process.argv.slice(2)) {
   const isInteractiveTTY = Boolean(input.isTTY && output.isTTY);
   let isHomeScreen = isInteractiveTTY;
   let sessionTitle = "";
-  let altScreenActive = false;
+  const tui = new LocAiTui({ input, output });
+
+  const buildDockOpts = () => {
+    const cfg = buildPanelConfig(agent, { isHome: false, tui });
+    return {
+      width: cfg.width,
+      accent: cfg.accent,
+      metaLine: cfg.metaLine,
+      statusLeft: cfg.hintLeft,
+      statusRight: cfg.hintRight,
+    };
+  };
+
+  const buildHeaderOpts = () => ({
+    title: sessionTitle || "Yeni Oturum",
+    usedTokens: estimateTokens(agent.history.getMessages()),
+    maxCtx: agent.activeNumCtx || 4096,
+    version: VERSION,
+  });
+
+  const buildSidebarOpts = () => ({
+    title: sessionTitle || "Yeni Oturum",
+    usedTokens: estimateTokens(agent.history.getMessages()),
+    maxCtx: agent.activeNumCtx || 4096,
+    modelName: agent.modelName,
+    modeLabel: agent.ponytailMode ? "Ponytail" : "Standart",
+    selfReview: agent.selfReview,
+    autoRollover: agent.autoRollover,
+    workerModel: agent.workerModel,
+    modifiedFiles: [...(agent.sessionModifiedFiles || [])],
+    workdir: formatShortDir(agent.workdir),
+  });
 
   const leaveAltScreen = () => {
-    if (!altScreenActive) return;
-    altScreenActive = false;
-    output.write("\x1b[?25h\x1b[?1049l");
+    tui.leave();
   };
 
   if (isInteractiveTTY) {
-    output.write("\x1b[?1049h\x1b[2J\x1b[H");
-    altScreenActive = true;
+    tui.enter();
+    tui.attachResize();
+    agent.getDisplayWidth = () =>
+      tui.active && tui.chatMode ? tui.getLayout().mainWidth : Math.max(44, (output.columns || 80) - 2);
+    agent.onStatus = ({ active = false, bar = "", label = "", info = null }) => {
+      if (!tui.chatMode) return;
+      const cfg = buildPanelConfig(agent, { isHome: false, tui });
+      tui.updateLiveStatus({ active, bar, label, info, rightText: cfg.hintRight });
+    };
     process.once("SIGINT", leaveAltScreen);
     process.once("SIGTERM", leaveAltScreen);
   } else {
@@ -661,22 +877,46 @@ export async function main(argv = process.argv.slice(2)) {
         renderHomeScreenHeader(agent);
       }
 
-      const resInput = await readPromptInput({
-        panel: isInteractiveTTY ? () => buildPanelConfig(agent, { isHome: isHomeScreen }) : null,
-        promptPrefix: `${ansi.accentBlue("┃")} ${ansi.boldGreen("❯")} `,
-        history: promptHistory,
-        onCtrlP: () => {},
-        onShiftTab: () => {},
-      });
+      let resInput;
+      tui.setPromptActive(true);
+      try {
+        resInput = await readPromptInput({
+          panel: isInteractiveTTY ? () => buildPanelConfig(agent, { isHome: isHomeScreen, tui }) : null,
+          promptPrefix: `${ansi.accentBlue("┃")} ${ansi.boldGreen("❯")} `,
+          history: promptHistory,
+          onCtrlP: () => {},
+          onShiftTab: () => {},
+        });
+      } finally {
+        tui.setPromptActive(false);
+      }
 
       if (resInput.type === "ctrl_p") {
-        await openInteractiveModelSelector(agent, config, pauseReadline);
+        const modalMaxWidth = tui.chatMode ? Math.min(76, tui.getLayout().mainWidth) : 76;
+        if (tui.chatMode) tui.focusScrollArea();
+        const palRes = await openCommandPalette(agent, config, pauseReadline, { maxWidth: modalMaxWidth });
+        if (palRes === "EXIT") {
+          bgIndexAc.abort();
+          agent.semanticMemory?.close();
+          break;
+        }
+        if (palRes === "CLEAR") {
+          sessionTitle = "";
+          agent.sessionModifiedFiles?.clear();
+          isHomeScreen = isInteractiveTTY;
+          tui.chatMode = false;
+          if (isInteractiveTTY) output.write("\x1b[r");
+        } else if (tui.chatMode) {
+          tui.reapplyScrollRegion();
+        }
         continue;
       }
       if (resInput.type === "shift_tab") {
         agent.setPonytailMode(!agent.ponytailMode);
         if (!isHomeScreen) {
+          if (tui.chatMode) tui.focusScrollArea();
           console.log(ansi.green(`✓ Ponytail modu: ${agent.ponytailMode ? "Açık" : "Kapalı"}`));
+          if (tui.chatMode) tui.renderSidebar(buildSidebarOpts());
         }
         continue;
       }
@@ -692,7 +932,21 @@ export async function main(argv = process.argv.slice(2)) {
       }
       promptHistory.push(trimmed);
 
+      if (trimmed.startsWith("!")) {
+        const shellCmd = trimmed.slice(1).trim();
+        if (tui.chatMode) tui.focusScrollArea();
+        if (!shellCmd) {
+          console.log(ansi.dim("Kullanım: !<komut>  (ör. !git status)"));
+          continue;
+        }
+        console.log(`${ansi.yellow("$")} ${ansi.boldWhite(shellCmd)}`);
+        const out = new RunShellTool(agent.workdir).run({ command: shellCmd });
+        console.log(out);
+        continue;
+      }
+
       if (trimmed.startsWith("/")) {
+        if (tui.chatMode) tui.focusScrollArea();
         const res = await handleSlashCommand(trimmed, agent, config, pauseReadline);
         if (res === "EXIT") {
           bgIndexAc.abort();
@@ -701,31 +955,45 @@ export async function main(argv = process.argv.slice(2)) {
         }
         if (trimmed.toLowerCase() === "/clear") {
           sessionTitle = "";
+          agent.sessionModifiedFiles?.clear();
           isHomeScreen = isInteractiveTTY;
+          tui.chatMode = false;
+          if (isInteractiveTTY) output.write("\x1b[r");
         }
         continue;
       }
       if (isInteractiveTTY) {
-        const cols = output.columns || 80;
-        const cardWidth = Math.max(46, cols - 2);
+        const cardWidth = tui.getLayout().mainWidth;
         const accent = agent.ponytailMode ? ansi.magenta : ansi.accentBlue;
         if (isHomeScreen) {
           isHomeScreen = false;
           sessionTitle = trimmed;
-          output.write("\x1b[2J\x1b[H");
-          console.log(`${renderSessionHeader(sessionTitle, cols)}\n`);
+          tui.enterChatMode(buildHeaderOpts(), buildDockOpts(), buildSidebarOpts());
         } else {
+          tui.renderWorkingDock(buildDockOpts());
+          tui.renderSidebar(buildSidebarOpts());
+          tui.focusScrollArea();
           console.log("");
         }
         const cardText = attachedImages.length
           ? `${trimmed}\n${attachedImages.map((img) => `[🖼 ${img.name}]`).join(" ")}`
           : trimmed;
-        console.log(`${renderUserMessageCard(cardText, cardWidth, { accent })}\n`);
+        const cardRendered = renderUserMessageCard(cardText, cardWidth, { accent });
+        console.log(`${cardRendered}\n`);
       }
       try {
         if (!(await ensureProviderApiKey(agent.modelName, config))) continue;
         if (agent.workerModel && !(await ensureProviderApiKey(agent.workerModel, config))) continue;
-        await agent.runTurn(trimmed, { images: attachedImages });
+        if (isInteractiveTTY && agent.autoConfirm) tui.startBusyInputGuard(() => agent.abortTurn());
+        try {
+          await agent.runTurn(trimmed, { images: attachedImages });
+        } finally {
+          tui.stopBusyInputGuard();
+        }
+        if (tui.chatMode) {
+          tui.renderHeaderBar(buildHeaderOpts());
+          tui.renderSidebar(buildSidebarOpts());
+        }
       } catch (err) {
         console.log(ansi.red(`Hata: ${err.message}`));
       }

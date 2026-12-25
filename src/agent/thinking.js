@@ -25,7 +25,7 @@ export function stripThinking(text) {
   return out.join("").replaceAll(CLOSE, "").trim();
 }
 
-export async function* filterThinkingStream(chunks) {
+export async function* filterThinkingStream(chunks, { onThought = null } = {}) {
   let buf = "";
   let inThink = false;
   const marginOpen = OPEN.length - 1;
@@ -54,9 +54,13 @@ export async function* filterThinkingStream(chunks) {
         const idx = buf.indexOf(CLOSE);
         if (idx === -1) {
           const safeLen = Math.max(0, buf.length - marginClose);
-          buf = buf.slice(safeLen);
+          if (safeLen > 0) {
+            if (onThought) onThought(buf.slice(0, safeLen));
+            buf = buf.slice(safeLen);
+          }
           break;
         } else {
+          if (onThought && idx > 0) onThought(buf.slice(0, idx));
           buf = buf.slice(idx + CLOSE.length);
           inThink = false;
         }
@@ -66,5 +70,7 @@ export async function* filterThinkingStream(chunks) {
 
   if (!inThink && buf) {
     yield buf;
+  } else if (inThink && buf && onThought) {
+    onThought(buf);
   }
 }

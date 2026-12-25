@@ -1,6 +1,7 @@
 export class ChatHistory {
   constructor(systemPrompt) {
     this.messages = [{ role: "system", content: systemPrompt }];
+    this.compactCut = 0;
   }
 
   updateSystemPrompt(newPrompt) {
@@ -48,5 +49,6 @@ export class ChatHistory {
   clear() {
     const sys = this.messages.find((m) => m.role === "system");
     this.messages = sys ? [sys] : [];
+    this.compactCut = 0;
   }
 }

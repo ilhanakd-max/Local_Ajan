@@ -75,6 +75,22 @@ export function compactMessage(msg) {
   return msg;
 }
 
+export function contextBudgetChars(maxContext = 4096, reserveForOutputRatio = 0.35) {
+  return Math.max(500, Math.floor(Math.floor(maxContext * (1 - reserveForOutputRatio)) * CHARS_PER_TOKEN));
+}
+
+// Compacts only messages with index < cut (index into the full array incl. system).
+// Cut only moves forward, so the already-sent prefix stays byte-identical between steps.
+export function applyStableCompaction(messages, cut = 0) {
+  if (!messages || cut <= 0) return messages;
+  return messages.map((m, i) => {
+    if (i >= cut || m.role === "system") return m;
+    const c = compactMessage(m);
+    if (c.images) { const { images: _d, ...rest } = c; return rest; }
+    return c;
+  });
+}
+
 export function compactOldMessages(messages, keepRecent = 4) {
   if (!messages || messages.length <= keepRecent) return messages;
   const cut = messages.length - keepRecent;

@@ -41,6 +41,8 @@ export async function* chatStreamOllama({
   format = null,
   keepAlive = null,
   timeoutMs = 0,
+  signal = null,
+  onThinking = null,
 }) {
   const formattedMessages = (messages || []).map((m) => {
     if (Array.isArray(m?.images) && m.images.length) {
@@ -89,12 +91,27 @@ export async function* chatStreamOllama({
         "veya config.toml içine ollama_timeout = 3600 (saniye) yazın. Daha hızlı yanıt için daha küçük bir model (ör. qwen3:1.7b) kullanın ya da dosyaları start_line/end_line ile bölerek okuyun. Not: iptal edilse bile Ollama arka planda hesaplamaya devam edebilir; 'ollama ps' ile kontrol edin."
     );
   };
+  const makeAbortError = () => {
+    const e = new Error("İstek iptal edildi.");
+    e.name = "AbortError";
+    return e;
+  };
   const fetchWithTimeout = async () => {
+    if (signal?.aborted) {
+      throw makeAbortError();
+    }
     const u = new URL(url);
     const transport = u.protocol === "https:" ? https : http;
     const bodyStr = JSON.stringify(payload);
     return await new Promise((resolve, reject) => {
       let timerFired = false;
+      let onAbort = null;
+      const cleanupAbort = () => {
+        if (signal && onAbort) {
+          signal.removeEventListener("abort", onAbort);
+          onAbort = null;
+        }
+      };
       const req = transport.request(
         u,
         {
@@ -108,6 +125,7 @@ export async function* chatStreamOllama({
         },
         (incoming) => {
           clearTimeout(timer);
+          cleanupAbort();
           const status = incoming.statusCode || 0;
           const statusText = incoming.statusMessage || "";
           const webStream = Readable.toWeb(incoming);
@@ -127,10 +145,20 @@ export async function* chatStreamOllama({
       );
       const timer = setTimeout(() => {
         timerFired = true;
+        cleanupAbort();
         req.destroy(new Error("Ollama connection timeout"));
       }, effectiveTimeoutMs);
+      if (signal) {
+        onAbort = () => {
+          clearTimeout(timer);
+          cleanupAbort();
+          req.destroy(makeAbortError());
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
       req.on("error", (err) => {
         clearTimeout(timer);
+        cleanupAbort();
         if (timerFired) resolve({ response: null, err, timedOut: true });
         else reject(err);
       });
@@ -154,6 +182,9 @@ export async function* chatStreamOllama({
       lastErr = null;
       break;
     } catch (err) {
+      if (err?.name === "AbortError" || signal?.aborted) {
+        throw makeAbortError();
+      }
       lastErr = err;
       // Zaman aşımında tekrar denemek sadece beklemeyi ikiye katlar.
       if (attempt < 2) {
@@ -207,6 +238,14 @@ export async function* chatStreamOllama({
   let buffer = "";
 
   while (true) {
+    if (signal?.aborted) {
+      try {
+        await reader.cancel();
+      } catch {
+        // ignore
+      }
+      break;
+    }
     const { done, value } = await reader.read();
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
@@ -217,6 +256,7 @@ export async function* chatStreamOllama({
       if (!trimmed) continue;
       try {
         const obj = JSON.parse(trimmed);
+        if (obj?.message?.thinking && onThinking) onThinking(obj.message.thinking);
         const content = obj?.message?.content;
         if (content) yield content;
       } catch {
@@ -227,6 +267,7 @@ export async function* chatStreamOllama({
   if (buffer.trim()) {
     try {
       const obj = JSON.parse(buffer.trim());
+      if (obj?.message?.thinking && onThinking) onThinking(obj.message.thinking);
       if (obj?.message?.content) yield obj.message.content;
     } catch {
       // ignore

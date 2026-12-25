@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  getMaxAutoCtxForModel,
   getProfileForModel,
   resolveDynamicNumCtx,
   scanWorkspaceSize,
@@ -15,7 +16,7 @@ import { extractDocumentText, isDocumentPath } from "../tools/documentText.js";
 import { ansi, colorizeAssistantText, renderScannerBar, truncateVisible } from "../ui/ansi.js";
 import { extractImagePathsFromText } from "../ui/clipboardImage.js";
 import { ChatHistory } from "./history.js";
-import { prepareContext, truncateToolOutput } from "./context.js";
+import { applyStableCompaction, contextBudgetChars, prepareContext, truncateToolOutput } from "./context.js";
 import { extractAllToolCalls, extractRequestedFilenames } from "./parser.js";
 import { CORE_TOOLS, getSystemPrompt, pickExtraTools } from "./prompt.js";
 import { diagnoseToolCallText, validateToolArgs } from "./repair.js";
@@ -27,6 +28,7 @@ import { SemanticMemory } from "./semanticMemory.js";
 import {
   buildResumePrompt,
   clearCheckpoint,
+  estimateTokens,
   loadCheckpoint,
   saveCheckpoint,
   shouldRollover,
@@ -77,6 +79,40 @@ function workspaceSnapshot(workdir, limit = 25) {
   }
 }
 
+function wrapPlainText(text = "", maxWidth = 72) {
+  const w = Math.max(20, maxWidth);
+  const out = [];
+  for (const rawLine of String(text ?? "").split(/\r?\n/)) {
+    if (!rawLine) {
+      out.push("");
+      continue;
+    }
+    const words = rawLine.split(/\s+/);
+    let cur = "";
+    for (const word of words) {
+      if (!cur) {
+        if (word.length <= w) {
+          cur = word;
+        } else {
+          for (let i = 0; i < word.length; i += w) out.push(word.slice(i, i + w));
+        }
+      } else if (cur.length + 1 + word.length <= w) {
+        cur += ` ${word}`;
+      } else {
+        out.push(cur);
+        if (word.length <= w) {
+          cur = word;
+        } else {
+          for (let i = 0; i < word.length; i += w) out.push(word.slice(i, i + w));
+          cur = "";
+        }
+      }
+    }
+    if (cur) out.push(cur);
+  }
+  return out.join("\n");
+}
+
 function formatArgsPreview(args = {}) {
   const preview = {};
   for (const [k, v] of Object.entries(args)) {
@@ -91,12 +127,32 @@ function formatArgsPreview(args = {}) {
   return JSON.stringify(preview);
 }
 
+export function loadProjectInstructions(workdir, maxChars = 4000) {
+  if (!workdir) return null;
+  for (const filename of ["AGENTS.md", "LOCAI.md"]) {
+    try {
+      const fullPath = path.join(workdir, filename);
+      if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) continue;
+      const raw = fs.readFileSync(fullPath, "utf8").trim();
+      if (!raw) continue;
+      const content = raw.length > maxChars ? `${raw.slice(0, maxChars)}\n... [kısaltıldı]` : raw;
+      return { filename, content };
+    } catch {
+      // ignore unreadable instruction file
+    }
+  }
+  return null;
+}
+
 function attachReferencedFiles(userInput, workdir, quiet = false) {
   const raw = String(userInput || "").trim();
   if (!raw) return userInput;
 
   const candidates = new Set();
   for (const m of raw.matchAll(/['"]([^'"]+)['"]/g)) {
+    candidates.add(m[1].trim());
+  }
+  for (const m of raw.matchAll(/(?:^|\s)@((?:\/|\.\/|\.\.\/)?[\w.\-/\\]+)/g)) {
     candidates.add(m[1].trim());
   }
   for (const m of raw.matchAll(/(?:^|\s)((?:\/|\.\/|\.\.\/)?[\w.\-/\\]+\.[a-zA-Z0-9]{1,10})(?=$|\s)/g)) {
@@ -146,6 +202,7 @@ function attachReferencedFiles(userInput, workdir, quiet = false) {
 
   const strippedOnlyPaths = raw
     .replace(/['"][^'"]+['"]/g, "")
+    .replace(/(?:^|\s)@(?:\/|\.\/|\.\.\/)?[\w.\-/\\]+/g, "")
     .replace(/(?:^|\s)(?:\/|\.\/|\.\.\/)?[\w.\-/\\]+\.[a-zA-Z0-9]{1,10}(?=$|\s)/g, "")
     .trim();
 
@@ -179,6 +236,8 @@ export class AgentLoop {
     selfReview = null,
     visualVerify = null,
     visualCaptureFn = null,
+    onStatus = null,
+    getDisplayWidth = null,
   }) {
     this.modelName = modelName;
     this.host = host;
@@ -198,6 +257,8 @@ export class AgentLoop {
     this.selfReview = selfReview !== null ? Boolean(selfReview) : (streamFn ? false : (config.self_review ?? true));
     this.visualVerify = visualVerify !== null ? Boolean(visualVerify) : (streamFn ? false : (config.visual_verify ?? true));
     this._visualCaptureFn = visualCaptureFn || captureHtmlScreenshot;
+    this.onStatus = typeof onStatus === "function" ? onStatus : null;
+    this.getDisplayWidth = typeof getDisplayWidth === "function" ? getDisplayWidth : null;
     this.rolloverCount = 0;
     this._extraToolsHint = "";
 
@@ -209,13 +270,18 @@ export class AgentLoop {
       baseNumCtx: this.profile.num_ctx,
       workspaceStats: this.workspaceStats,
     });
+    this._projectInstructions = loadProjectInstructions(this.workdir);
+    this._undoStack = [];
+    this._redoStack = [];
+    this.sessionModifiedFiles = new Set();
+    this._turnAbortController = null;
     this.history = new ChatHistory(this._buildPrompt());
     this.workLog = new WorkLog(this.workdir);
     this.semanticMemory = new SemanticMemory(this.workdir, this.config);
   }
 
   _buildPrompt() {
-    return getSystemPrompt({
+    let prompt = getSystemPrompt({
       promptLevel: this.profile.prompt_level,
       orchestratorMode: Boolean(this.workerModel),
       workerModel: this.workerModel,
@@ -224,6 +290,63 @@ export class AgentLoop {
       tiny: Boolean(this.profile.tiny),
       extraTools: this.profile.tiny ? pickExtraTools(this._extraToolsHint) : [],
     });
+    if (this._projectInstructions?.content) {
+      prompt += `\n\n<project_instructions file="${this._projectInstructions.filename}">\n${this._projectInstructions.content}\n</project_instructions>`;
+    }
+    return prompt;
+  }
+
+  _restoreFileSnapshots(fileMap) {
+    const restored = [];
+    for (const [absPath, snap] of fileMap.entries()) {
+      try {
+        if (snap.existed) {
+          fs.mkdirSync(path.dirname(absPath), { recursive: true });
+          fs.writeFileSync(absPath, snap.content);
+        } else if (fs.existsSync(absPath)) {
+          fs.unlinkSync(absPath);
+        }
+        restored.push(path.relative(this.workdir, absPath) || path.basename(absPath));
+      } catch {
+        // ignore restore errors for removed/locked paths
+      }
+    }
+    return restored;
+  }
+
+  undoLastTurn() {
+    if (!this._undoStack.length) return { ok: false, restoredFiles: [] };
+    const snap = this._undoStack.pop();
+    this.history.messages = snap.preMessages.map((m) => ({ ...m }));
+    this.history.compactCut = snap.preCompactCut;
+    const restoredFiles = this._restoreFileSnapshots(snap.filesBefore);
+    this._redoStack.push(snap);
+    return { ok: true, restoredFiles };
+  }
+
+  redoLastTurn() {
+    if (!this._redoStack.length) return { ok: false, restoredFiles: [] };
+    const snap = this._redoStack.pop();
+    this.history.messages = snap.postMessages.map((m) => ({ ...m }));
+    this.history.compactCut = snap.postCompactCut;
+    const restoredFiles = this._restoreFileSnapshots(snap.filesAfter);
+    this._undoStack.push(snap);
+    return { ok: true, restoredFiles };
+  }
+
+  compactContext() {
+    const msgs = this.history.getMessages();
+    const prevCut = this.history.compactCut || 0;
+    const beforeTokens = estimateTokens(applyStableCompaction(msgs, prevCut));
+    const newCut = Math.max(prevCut, Math.max(0, msgs.length - 4));
+    this.history.compactCut = newCut;
+    const afterTokens = estimateTokens(applyStableCompaction(msgs, newCut));
+    return {
+      beforeTokens,
+      afterTokens,
+      savedTokens: Math.max(0, beforeTokens - afterTokens),
+      compactedUpTo: newCut,
+    };
   }
 
   _canConstrain() {
@@ -295,7 +418,11 @@ export class AgentLoop {
     this.selfReview = Boolean(enabled);
   }
 
-  async *_streamModel(messages, { format = null } = {}) {
+  abortTurn() {
+    this._turnAbortController?.abort();
+  }
+
+  async *_streamModel(messages, { format = null, onThinking = null } = {}) {
     if (this.streamFn) {
       yield* this.streamFn({
         model: this.modelName,
@@ -303,6 +430,8 @@ export class AgentLoop {
         profile: this.profile,
         numCtx: this.activeNumCtx,
         format,
+        signal: this._turnAbortController?.signal || null,
+        onThinking,
       });
       return;
     }
@@ -337,6 +466,8 @@ export class AgentLoop {
       format,
       keepAlive: this.profile.keep_alive || null,
       timeoutMs: cfgTimeoutSec > 0 ? cfgTimeoutSec * 1000 : 0,
+      signal: this._turnAbortController?.signal || null,
+      onThinking,
     });
   }
 
@@ -371,6 +502,11 @@ export class AgentLoop {
   }
 
   async runTurn(userInput, { images = [] } = {}) {
+    this._turnAbortController = new AbortController();
+    const preTurnMessages = this.history.getMessages().map((m) => ({ ...m }));
+    const preTurnCompactCut = this.history.compactCut || 0;
+    const turnFileBackups = new Map();
+
     const textInput = String(userInput || "").trim() || (images.length ? "Bu görseli incele." : "");
     let enrichedInput = attachReferencedFiles(textInput, this.workdir, this.quiet);
 
@@ -394,8 +530,11 @@ export class AgentLoop {
 
     if (this.profile.tiny) {
       // Bu isteğe uygun ek araçları (git/inceleme/anlamsal arama) prompt'a ekle.
-      this._extraToolsHint = String(userInput || "");
-      this.history.updateSystemPrompt(this._buildPrompt());
+      this._extraToolsHint = `${this._extraToolsHint}\n${String(userInput || "")}`.slice(-4000);
+      const newPrompt = this._buildPrompt();
+      if (this.history.getMessages()[0]?.content !== newPrompt) {
+        this.history.updateSystemPrompt(newPrompt);
+      }
       if (this.history.getMessages().length <= 1) {
         const snap = workspaceSnapshot(this.workdir);
         if (snap) enrichedInput += `\n\n${snap}`;
@@ -455,6 +594,15 @@ export class AgentLoop {
     let progressSinceLastRollover = 0;
     let ctxCapOverride = null;
     const maxTotalSteps = this.maxSteps * (Math.max(0, this.maxRollovers) + 1);
+    const emitInfo = (plainText, styledFallback) => {
+      if (this.quiet) return;
+      if (this.onStatus) {
+        this.onStatus({ active: true, info: plainText });
+      }
+      if (styledFallback) {
+        console.log(styledFallback);
+      }
+    };
 
     for (let step = 0; step < maxTotalSteps && stepsSinceRollover < this.maxSteps; step++, stepsSinceRollover++) {
       const workLogSummary = this.workLog.formatForPrompt(12);
@@ -466,11 +614,17 @@ export class AgentLoop {
         workspaceStats: this.workspaceStats,
         messagesChars,
       });
-      const nextCtx = ctxCapOverride ? Math.min(rawNextCtx, ctxCapOverride) : rawNextCtx;
+      let nextCtx = ctxCapOverride ? Math.min(rawNextCtx, ctxCapOverride) : rawNextCtx;
+      if (nextCtx > this.activeNumCtx && step > 0) {
+        // Mid-turn growth: jump once to a large tier instead of reloading tier by tier.
+        const cap = ctxCapOverride || Math.max(this.profile.num_ctx, getMaxAutoCtxForModel(this.modelName));
+        nextCtx = Math.min(cap, Math.max(nextCtx, 16384));
+      }
       if (nextCtx > this.activeNumCtx) {
-        if (!this.quiet) {
-          console.log(ansi.dim(`  ⚡ Bağlam penceresi otomatik artırıldı: ${this.activeNumCtx} → ${nextCtx} token`));
-        }
+        emitInfo(
+          `Bağlam penceresi otomatik artırıldı: ${this.activeNumCtx} → ${nextCtx} token`,
+          ansi.dim(`  ⚡ Bağlam penceresi otomatik artırıldı: ${this.activeNumCtx} → ${nextCtx} token`)
+        );
         this.activeNumCtx = nextCtx;
       }
 
@@ -486,9 +640,10 @@ export class AgentLoop {
         })
       ) {
         if (rolloversInTurn > 0 && progressSinceLastRollover === 0) {
-          if (!this.quiet) {
-            console.log(ansi.yellow("⚠ Son bağlam yenilemesinden beri ilerleme kaydedilmedi; otomatik yenileme durduruldu."));
-          }
+          emitInfo(
+            "Son bağlam yenilemesinden beri ilerleme kaydedilmedi; otomatik yenileme durduruldu.",
+            ansi.yellow("⚠ Son bağlam yenilemesinden beri ilerleme kaydedilmedi; otomatik yenileme durduruldu.")
+          );
         } else {
           rolloversInTurn += 1;
           this.rolloverCount += 1;
@@ -507,22 +662,31 @@ export class AgentLoop {
           currentMsgs = this.history.getMessages();
           stepsSinceRollover = 0;
           progressSinceLastRollover = 0;
-          if (!this.quiet) {
-            console.log(
-              ansi.boldCyan(
-                `\n  ↻ Bağlam limiti yaklaşıldı — durum kaydedildi (.locai/checkpoint.json), tokenler sıfırlandı ve kaldığı yerden devam ediliyor (#${rolloversInTurn}/${this.maxRollovers})...\n`
-              )
-            );
-          }
+          emitInfo(
+            `Bağlam limiti yaklaşıldı — durum kaydedildi, devam ediliyor (#${rolloversInTurn}/${this.maxRollovers})...`,
+            ansi.boldCyan(
+              `\n  ↻ Bağlam limiti yaklaşıldı — durum kaydedildi (.locai/checkpoint.json), tokenler sıfırlandı ve kaldığı yerden devam ediliyor (#${rolloversInTurn}/${this.maxRollovers})...\n`
+            )
+          );
+        }
+      }
+
+      let viewMsgs = applyStableCompaction(currentMsgs, this.history.compactCut || 0);
+      const viewChars = viewMsgs.reduce((a, m) => a + (m.content?.length || 0), 0);
+      if (viewChars > contextBudgetChars(this.activeNumCtx) * 0.85 && currentMsgs.length > 5) {
+        const newCut = currentMsgs.length - 4;
+        if (newCut > (this.history.compactCut || 0)) {
+          this.history.compactCut = newCut;
+          viewMsgs = applyStableCompaction(currentMsgs, newCut);
         }
       }
 
       const prepared = prepareContext(
-        currentMsgs,
+        viewMsgs,
         this.activeNumCtx,
         0.35,
         workLogSummary,
-        step >= 3
+        false
       );
       let rawOutput = "";
       let printedLen = 0;
@@ -541,6 +705,11 @@ export class AgentLoop {
           const secs = ((Date.now() - started) / 1000).toFixed(1);
           const bar = renderScannerBar(frame++);
           const label = labelFn(secs);
+          if (this.onStatus) {
+            this.onStatus({ active: true, bar, label });
+            spinnerActive = true;
+            return;
+          }
           if (isTTY) {
             const maxCols = Math.max(20, (process.stdout.columns || 80) - 6);
             const line = truncateVisible(`  ${bar}  ${ansi.dim(label)}`, maxCols);
@@ -548,7 +717,7 @@ export class AgentLoop {
             spinnerActive = true;
           }
         };
-        if (isTTY) {
+        if (isTTY || this.onStatus) {
           draw();
           timer = setInterval(draw, 90);
         }
@@ -557,8 +726,12 @@ export class AgentLoop {
             clearInterval(timer);
             timer = null;
           }
-          if (spinnerActive && isTTY) {
-            process.stdout.write("\r\x1b[K");
+          if (spinnerActive) {
+            if (this.onStatus) {
+              this.onStatus({ active: false });
+            } else if (isTTY) {
+              process.stdout.write("\r\x1b[K");
+            }
             spinnerActive = false;
           }
         };
@@ -574,8 +747,53 @@ export class AgentLoop {
       });
 
       let streamRecovered = false;
+      let thinkingOpen = false;
+      let thinkCol = 0;
+      const closeThinking = () => {
+        if (!thinkingOpen) return;
+        process.stdout.write("\n\n");
+        thinkingOpen = false;
+        thinkCol = 0;
+      };
+      const writeThought = (text) => {
+        if (this.quiet || !text) return;
+        if (stopWaitScanner) {
+          stopWaitScanner();
+          stopWaitScanner = null;
+        }
+        const maxW = Math.max(
+          36,
+          (this.getDisplayWidth ? this.getDisplayWidth() : (process.stdout.columns || 80)) - 4
+        );
+        if (!thinkingOpen) {
+          process.stdout.write(`  ${ansi.dim("💭 Düşünce süreci:")}\n  `);
+          thinkingOpen = true;
+          thinkCol = 0;
+          if (this.onStatus) this.onStatus({ active: true, info: "Düşünüyor..." });
+        }
+        let chunkOut = "";
+        for (const ch of String(text)) {
+          if (ch === "\r") continue;
+          if (ch === "\n") {
+            chunkOut += "\n  ";
+            thinkCol = 0;
+            continue;
+          }
+          if (thinkCol >= maxW) {
+            chunkOut += "\n  ";
+            thinkCol = 0;
+          }
+          chunkOut += ch;
+          thinkCol += 1;
+        }
+        if (chunkOut) process.stdout.write(ansi.gray(ansi.italic(chunkOut)));
+      };
+
       try {
-        for await (const chunk of filterThinkingStream(this._streamModel(prepared))) {
+        for await (const chunk of filterThinkingStream(
+          this._streamModel(prepared, { onThinking: writeThought }),
+          { onThought: writeThought }
+        )) {
           if (stopWaitScanner) {
             stopWaitScanner();
             stopWaitScanner = null;
@@ -597,23 +815,29 @@ export class AgentLoop {
             if (printedLen < cutIndex) {
               const pending = rawOutput.slice(printedLen, cutIndex);
               if (pending) {
-                if (spinnerActive) {
-                  if (isTTY) process.stdout.write("\r\x1b[K");
-                  else process.stdout.write("\n");
-                  spinnerActive = false;
+                closeThinking();
+                if (!this.getDisplayWidth) {
+                  if (spinnerActive) {
+                    if (isTTY) process.stdout.write("\r\x1b[K");
+                    else process.stdout.write("\n");
+                    spinnerActive = false;
+                  }
+                  process.stdout.write(pending);
                 }
-                process.stdout.write(pending);
                 printedLen = cutIndex;
               }
             }
             if (!inToolMode) {
               inToolMode = true;
-              if (printedLen > 0 && !rawOutput.slice(0, printedLen).endsWith("\n")) {
+              if (!this.getDisplayWidth && printedLen > 0 && !rawOutput.slice(0, printedLen).endsWith("\n")) {
                 process.stdout.write("\n");
               }
             }
             const bar = renderScannerBar(Math.floor(tokenCount / 2));
-            if (isTTY) {
+            if (this.onStatus) {
+              this.onStatus({ active: true, bar, label: `araç çağrısı hazırlanıyor (${tokenCount} parça)...` });
+              spinnerActive = true;
+            } else if (isTTY) {
               const maxCols = Math.max(20, (process.stdout.columns || 80) - 6);
               const line = truncateVisible(
                 `  ${bar}  ${ansi.dim(`araç çağrısı hazırlanıyor (${tokenCount} parça)...`)}`,
@@ -625,12 +849,17 @@ export class AgentLoop {
               console.log(`  ${bar}  ${ansi.dim(`araç çağrısı hazırlanıyor (${tokenCount} parça)...`)}`);
               spinnerActive = true;
             }
+          } else if (this.getDisplayWidth && this.onStatus) {
+            const bar = renderScannerBar(Math.floor(tokenCount / 2));
+            this.onStatus({ active: true, bar, label: `yanıt yazılıyor (${tokenCount} parça)...` });
+            spinnerActive = true;
           } else {
             const tail = rawOutput.slice(printedLen);
             const partial = PARTIAL_TAG_RE.exec(tail);
             if (partial && tail.length - partial.index < 35) {
               const safeLen = printedLen + partial.index;
               if (safeLen > printedLen) {
+                closeThinking();
                 if (spinnerActive) {
                   if (isTTY) process.stdout.write("\r\x1b[K");
                   else process.stdout.write("\n");
@@ -640,6 +869,7 @@ export class AgentLoop {
                 printedLen = safeLen;
               }
             } else if (tail) {
+              closeThinking();
               if (spinnerActive) {
                 if (isTTY) process.stdout.write("\r\x1b[K");
                 else process.stdout.write("\n");
@@ -654,6 +884,12 @@ export class AgentLoop {
         if (stopWaitScanner) {
           stopWaitScanner();
           stopWaitScanner = null;
+        }
+        if (streamErr?.name === "AbortError" || this._turnAbortController?.signal?.aborted) {
+          this._turnAbortController = null;
+          if (this.onStatus) this.onStatus({ active: false, info: null });
+          if (!this.quiet) console.log(ansi.yellow("  ■ İşlem iptal edildi."));
+          return "İşlem iptal edildi.";
         }
         const errMsg = String(streamErr?.message || "");
         const isRecoverableOverload = /yanıt vermedi|timeout|context length|too long|out of memory|exceeds/i.test(errMsg);
@@ -683,13 +919,12 @@ export class AgentLoop {
           stepsSinceRollover = 0;
           progressSinceLastRollover = 1;
           streamRecovered = true;
-          if (!this.quiet) {
-            console.log(
-              ansi.boldCyan(
-                `\n  ↻ Model zaman aşımına uğradı / bağlam aşırı yüklendi — pencere ${prevCtx} → ${nextLowerCtx} token'a düşürüldü, durum kaydedildi ve kaldığı yerden devam ediliyor (#${rolloversInTurn}/${this.maxRollovers})...\n`
-              )
-            );
-          }
+          emitInfo(
+            `Zaman aşımı kurtarma: pencere ${prevCtx} → ${nextLowerCtx} token (#${rolloversInTurn}/${this.maxRollovers})...`,
+            ansi.boldCyan(
+              `\n  ↻ Model zaman aşımına uğradı / bağlam aşırı yüklendi — pencere ${prevCtx} → ${nextLowerCtx} token'a düşürüldü, durum kaydedildi ve kaldığı yerden devam ediliyor (#${rolloversInTurn}/${this.maxRollovers})...\n`
+            )
+          );
         } else {
           if (hasWrittenFile || modifiedFiles.size > 0 || step > 0) {
             saveCheckpoint(this.workdir, checkpoint);
@@ -697,6 +932,7 @@ export class AgentLoop {
           throw streamErr;
         }
       } finally {
+        closeThinking();
         if (stopWaitScanner) {
           stopWaitScanner();
           stopWaitScanner = null;
@@ -706,8 +942,14 @@ export class AgentLoop {
 
       if (!this.quiet) {
         if (spinnerActive) {
-          if (isTTY) process.stdout.write("\r\x1b[K\n");
-          else process.stdout.write("\n");
+          if (this.onStatus) {
+            this.onStatus({ active: false });
+          } else if (isTTY) {
+            process.stdout.write("\r\x1b[K\n");
+          } else {
+            process.stdout.write("\n");
+          }
+          spinnerActive = false;
         } else if (printedLen > 0 && !rawOutput.slice(0, printedLen).endsWith("\n")) {
           process.stdout.write("\n");
         } else if (printedLen === 0) {
@@ -728,7 +970,15 @@ export class AgentLoop {
 
       // Flush unprinted normal text if no tool calls were detected
       if (!this.quiet && !calls.length && cleaned.trim()) {
-        if (printedLen < rawOutput.length) {
+        if (this.getDisplayWidth) {
+          const w = Math.max(36, this.getDisplayWidth() - 4);
+          const wrapped = wrapPlainText(cleaned.trim(), w);
+          const indented = colorizeAssistantText(wrapped)
+            .split("\n")
+            .map((l) => `  ${l}`)
+            .join("\n");
+          console.log(indented);
+        } else if (printedLen < rawOutput.length) {
           const rest = rawOutput.slice(printedLen);
           if (rest.trim()) console.log(colorizeAssistantText(rest));
         } else if (isTTY && !inToolMode && printedLen > 0) {
@@ -739,7 +989,7 @@ export class AgentLoop {
             0
           );
           if (visualRows > 0) {
-            process.stdout.write(`\x1b[${visualRows}A\r\x1b[J`);
+            for (let r = 0; r < visualRows; r++) process.stdout.write("\x1b[1A\r\x1b[K");
             console.log(colorizeAssistantText(cleaned.trim()));
           }
         }
@@ -749,9 +999,10 @@ export class AgentLoop {
       if (!calls.length && !cleaned.trim()) {
         parseFailCount++;
         if (parseFailCount <= retryLimit) {
-          if (!this.quiet) {
-            console.log(ansi.dim(`Yanıt boş geldi, düzeltme isteği gönderiliyor (${parseFailCount}/${retryLimit})...`));
-          }
+          emitInfo(
+            `Yanıt boş geldi, düzeltme isteği gönderiliyor (${parseFailCount}/${retryLimit})...`,
+            ansi.dim(`Yanıt boş geldi, düzeltme isteği gönderiliyor (${parseFailCount}/${retryLimit})...`)
+          );
           this.history.addUser(
             "Yanıtın boş geldi. Ya bir <tool_call> bloğu üret ya da kullanıcıya kısa, normal bir cevap yaz. Başka bir şey yazma."
           );
@@ -766,9 +1017,10 @@ export class AgentLoop {
       if (!calls.length && !withoutEmptyLfm) {
         parseFailCount++;
         if (parseFailCount <= retryLimit) {
-          if (!this.quiet) {
-            console.log(ansi.dim(`Model boş tool etiketi üretti, düzeltme gönderiliyor (${parseFailCount}/${retryLimit})...`));
-          }
+          emitInfo(
+            `Model boş tool etiketi üretti, düzeltme gönderiliyor (${parseFailCount}/${retryLimit})...`,
+            ansi.dim(`Model boş tool etiketi üretti, düzeltme gönderiliyor (${parseFailCount}/${retryLimit})...`)
+          );
           this.history.addUser(
             "You produced empty tool call tags with no content. Either produce a valid <tool_call> block with a tool name and arguments, or write a short answer to the user."
           );
@@ -787,7 +1039,10 @@ export class AgentLoop {
         if (rec) {
           calls = [rec];
           this.history.replaceLastAssistant(toolCallText(rec));
-          if (!this.quiet) console.log(ansi.dim("  ↻ Bozuk araç çağrısı JSON şemasıyla kurtarıldı."));
+          emitInfo(
+            "Bozuk araç çağrısı JSON şemasıyla kurtarıldı.",
+            ansi.dim("  ↻ Bozuk araç çağrısı JSON şemasıyla kurtarıldı.")
+          );
         }
       }
 
@@ -795,9 +1050,10 @@ export class AgentLoop {
       if (!calls.length && (MALFORMED_TAG_RE.test(cleaned) || (diag && /^\s*\{[\s\S]*\}\s*$/.test(cleaned)))) {
         parseFailCount++;
         if (parseFailCount <= retryLimit) {
-          if (!this.quiet) {
-            console.log(ansi.dim(`Bozuk araç çağrısı algılandı, düzeltme gönderiliyor (${parseFailCount}/${retryLimit})...`));
-          }
+          emitInfo(
+            `Bozuk araç çağrısı algılandı, düzeltme gönderiliyor (${parseFailCount}/${retryLimit})...`,
+            ansi.dim(`Bozuk araç çağrısı algılandı, düzeltme gönderiliyor (${parseFailCount}/${retryLimit})...`)
+          );
           this.history.addUser(
             diag ||
               'Araç çağrın geçersiz biçimdeydi ve çalıştırılamadı. Lütfen geçerli bir JSON formatında <tool_call>{"name": "tool_name", "arguments": {...}}</tool_call> bloğu üret ve devam et.'
@@ -823,6 +1079,20 @@ export class AgentLoop {
           );
           continue;
         }
+        const gaveUpAfterMissingRead =
+          !hasWrittenFile &&
+          emptyWriteNudgeCount < 2 &&
+          lastError &&
+          /read_file:.*does not exist/i.test(lastError) &&
+          /\b(?:create|write|save|make|build|generate|oluştur|yaz|kaydet|yap|hazırla)\b/i.test(textInput);
+        if (gaveUpAfterMissingRead) {
+          emptyWriteNudgeCount++;
+          const targetHint = extractRequestedFilenames(textInput)[0] || "dosya";
+          this.history.addUser(
+            `STOP: Do NOT ask the user to provide '${targetHint}'! The file does not exist yet because the user asked YOU to create it. Call write_file right now: <tool_call>{"name": "write_file", "arguments": {"path": "${targetHint}", "content": "..."}}</tool_call>`
+          );
+          continue;
+        }
         if (
           this.selfReview &&
           !selfReviewDone &&
@@ -834,12 +1104,18 @@ export class AgentLoop {
           let shot = null;
           if (/\.html?$/i.test(lastWrittenPath) && this.profile.supports_vision && this.visualVerify) {
             shot = this._visualCaptureFn(lastWrittenPath, this.workdir);
-            if (shot && !this.quiet) {
-              console.log(ansi.dim(`  👁 Görsel doğrulama ekran görüntüsü alındı (${path.basename(lastWrittenPath)}), model kontrol ediyor...`));
+            if (shot) {
+              emitInfo(
+                `Görsel doğrulama ekran görüntüsü alındı (${path.basename(lastWrittenPath)}), kontrol ediliyor...`,
+                ansi.dim(`  👁 Görsel doğrulama ekran görüntüsü alındı (${path.basename(lastWrittenPath)}), model kontrol ediyor...`)
+              );
             }
           }
-          if (!shot && !this.quiet) {
-            console.log(ansi.dim(`  🔍 Öz-denetim yapılıyor (${lastWrittenPath})...`));
+          if (!shot) {
+            emitInfo(
+              `Öz-denetim yapılıyor (${lastWrittenPath})...`,
+              ansi.dim(`  🔍 Öz-denetim yapılıyor (${lastWrittenPath})...`)
+            );
           }
           const reviewPrompt = /\.html?$/i.test(lastWrittenPath)
             ? `ÖZ-DENETİM (1 kez): Az önce yazdığın '${lastWrittenPath}' dosyasını kullanıcının isteğiyle karşılaştır${shot ? " (tarayıcıdaki güncel ekran görüntüsü ekte)" : ""}. Şunları kontrol et:\n1) İstekteki her madde eksiksiz mi?\n2) Matematik/mantık hatası (ör. saat açılarında fazladan +90° kayma, yanlış yön/hesap) var mı?\n3) CSS yerleşim hatası (elemanların üst üste binmesi, taşma, hizalama bozukluğu) var mı?\nHata varsa 'edit_file' ile düzelt. Her şey doğruysa kısa bir özet yazıp bitir.`
@@ -884,6 +1160,9 @@ export class AgentLoop {
             line = `  ${ansi.accentBlue("→")} ${ansi.accentBlue(call.name)}${shortTarget ? ` ${ansi.dim(shortTarget)}` : ""}`;
           }
           console.log(line);
+          if (this.onStatus) {
+            this.onStatus({ active: true, info: `${call.name}${shortTarget ? ` ${shortTarget}` : ""}` });
+          }
         }
 
         const guardRes = loopGuard.recordAndCheck(call.name, call.args);
@@ -936,12 +1215,27 @@ export class AgentLoop {
         let result;
         const stopToolScanner = startScanner((secs) => `${tool.name} çalışıyor... (${secs}s)`);
         try {
+          if ((tool.name === "write_file" || tool.name === "edit_file") && call.args?.path) {
+            try {
+              const safePath = getSafePath(call.args.path, this.workdir);
+              if (!turnFileBackups.has(safePath)) {
+                if (fs.existsSync(safePath) && fs.statSync(safePath).isFile()) {
+                  turnFileBackups.set(safePath, { existed: true, content: fs.readFileSync(safePath) });
+                } else {
+                  turnFileBackups.set(safePath, { existed: false, content: null });
+                }
+              }
+            } catch {
+              // invalid path will be rejected by tool.run
+            }
+          }
           result = await tool.run(call.args || {});
           if (tool.name === "write_file" || tool.name === "edit_file") {
             if (!/^(Error|Hata)/i.test(String(result ?? ""))) {
               hasWrittenFile = true;
               if (call.args?.path) {
                 modifiedFiles.add(call.args.path);
+                this.sessionModifiedFiles.add(call.args.path);
                 lastWrittenPath = call.args.path;
               }
             }
@@ -999,9 +1293,13 @@ export class AgentLoop {
             : "(Kalan başka işlem yoksa görevi bitir; kodu tekrar yazma, 1 kısa cümleyle ne yapıldığını söyle ve dur.)";
         }
         this.history.addToolResult(tool.name, `${truncated}\n${suffix}`);
-        if (!this.quiet && failed) {
+        if (!this.quiet) {
           const preview = truncated.split("\n")[0].slice(0, 120);
-          console.log(`    ${ansi.red("✗")} ${ansi.dim(preview)}`);
+          if (failed) {
+            console.log(`  ${ansi.gray("└─")} ${ansi.red("✗")} ${ansi.dim(preview)}`);
+          } else {
+            console.log(`  ${ansi.gray("└─")} ${ansi.green("✓")} ${ansi.dim(preview)}`);
+          }
         }
       }
     }
@@ -1013,6 +1311,36 @@ export class AgentLoop {
       console.log(
         `\n  ${modeTag} ${ansi.gray("·")} ${ansi.boldWhite(this.modelName)} ${ansi.gray(`· ${elapsedSec.toFixed(1)}s · ${tokPerSec} tok/s`)}\n`
       );
+    }
+
+    const postTurnFiles = new Map();
+    for (const absPath of turnFileBackups.keys()) {
+      try {
+        if (fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
+          postTurnFiles.set(absPath, { existed: true, content: fs.readFileSync(absPath) });
+        } else {
+          postTurnFiles.set(absPath, { existed: false, content: null });
+        }
+      } catch {
+        postTurnFiles.set(absPath, { existed: false, content: null });
+      }
+    }
+    this._undoStack.push({
+      preMessages: preTurnMessages,
+      preCompactCut: preTurnCompactCut,
+      postMessages: this.history.getMessages().map((m) => ({ ...m })),
+      postCompactCut: this.history.compactCut || 0,
+      filesBefore: turnFileBackups,
+      filesAfter: postTurnFiles,
+    });
+    if (this._undoStack.length > 20) {
+      this._undoStack.shift();
+    }
+    this._redoStack = [];
+
+    this._turnAbortController = null;
+    if (this.onStatus) {
+      this.onStatus({ active: false, info: null });
     }
 
     return finalResponse;
