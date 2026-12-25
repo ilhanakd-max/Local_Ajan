@@ -84,6 +84,23 @@ function cleanupJson(str) {
   return str.replace(/,\s*([}\]])/g, "$1").trim();
 }
 
+function unescapeMalformedJsonString(str) {
+  const s = String(str ?? "");
+  const escapedNewlines = (s.match(/\\n/g) || []).length;
+  const realNewlines = (s.match(/\n/g) || []).length;
+  const escapedQuotes = (s.match(/\\"/g) || []).length;
+  const shouldUnescape =
+    (escapedNewlines > 0 && (realNewlines === 0 || escapedNewlines >= realNewlines)) ||
+    (escapedQuotes >= 2 && realNewlines <= 2);
+  if (!shouldUnescape) return s;
+  return s.replace(/\\(n|r|t|"|\\|\/)/g, (_, ch) => {
+    if (ch === "n") return "\n";
+    if (ch === "r") return "\r";
+    if (ch === "t") return "\t";
+    return ch;
+  });
+}
+
 function tryParseMalformedToolCall(text) {
   if (text.includes("write_file")) {
     const pathM = /["']path["']\s*:\s*["']([^"']+)["']/.exec(text);
@@ -93,9 +110,7 @@ function tryParseMalformedToolCall(text) {
       const rest = text.slice(contentM.index + contentM[0].length);
       const endM = /["']\s*\}[\s\}]*$/.exec(rest);
       let content = endM ? rest.slice(0, endM.index) : rest.replace(/[\s"\}\]]*(?:<\/tool_call>)?$/, "");
-      if (content.includes("\\n") && !content.includes("\n")) {
-        content = content.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\t/g, "\t");
-      }
+      content = unescapeMalformedJsonString(content);
       return { name: "write_file", args: { path, content } };
     }
   }
@@ -112,12 +127,8 @@ function tryParseMalformedToolCall(text) {
         const rest = text.slice(newM.index + newM[0].length);
         const endNew = /["']\s*\}[\s\}]*$/.exec(rest);
         let new_str = endNew ? rest.slice(0, endNew.index) : rest.replace(/[\s"\}\]]*$/, "");
-        if (old_str.includes("\\n") && !old_str.includes("\n")) {
-          old_str = old_str.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\t/g, "\t");
-        }
-        if (new_str.includes("\\n") && !new_str.includes("\n")) {
-          new_str = new_str.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\t/g, "\t");
-        }
+        old_str = unescapeMalformedJsonString(old_str);
+        new_str = unescapeMalformedJsonString(new_str);
         return { name: "edit_file", args: { path, old_str, new_str } };
       }
     }
@@ -127,7 +138,8 @@ function tryParseMalformedToolCall(text) {
     if (cmdM) {
       const rest = text.slice(cmdM.index + cmdM[0].length);
       const endM = /["']\s*\}[\s\}]*$/.exec(rest);
-      const command = endM ? rest.slice(0, endM.index) : rest.replace(/[\s"\}\]]*$/, "");
+      let command = endM ? rest.slice(0, endM.index) : rest.replace(/[\s"\}\]]*$/, "");
+      command = unescapeMalformedJsonString(command);
       return { name: "run_shell", args: { command } };
     }
   }

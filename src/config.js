@@ -64,7 +64,11 @@ export function saveState(state, customPath = null) {
 export function saveConfigValue(key, value, customPath = null) {
   const configFile = customPath || getConfigPath();
   fs.mkdirSync(path.dirname(configFile), { recursive: true });
-  const formatted = `${key} = ${JSON.stringify(String(value))}`;
+  const serialized =
+    typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))
+      ? String(value)
+      : JSON.stringify(String(value));
+  const formatted = `${key} = ${serialized}`;
   const keyRe = new RegExp(`^\\s*${key.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&")}\\s*=`);
 
   let lines = [];
@@ -132,6 +136,9 @@ export function loadConfig(customPath = null) {
     max_rollovers: Number(data.max_rollovers ?? 5),
     self_review: data.self_review ?? true,
     visual_verify: data.visual_verify ?? true,
+    ponytail_mode: data.ponytail_mode ?? false,
+    nothink_mode: data.nothink_mode ?? false,
+    plan_mode: data.plan_mode ?? true,
     require_confirm_for: Array.isArray(data.require_confirm_for)
       ? data.require_confirm_for
       : ["write_file", "edit_file", "run_shell"],

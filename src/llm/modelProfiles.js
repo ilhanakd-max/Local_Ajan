@@ -158,6 +158,95 @@ export function getMaxAutoCtxForModel(modelName) {
 
 const CTX_TIERS = [4096, 8192, 16384, 32768];
 
+const EDIT_INTENT_RE =
+  /\b(?:edit|update|modify|refactor|fix|patch|change|replace|improve|extend|rewrite|adjust|güncelle|değiştir|düzenle|düzelt|ekle|iyileştir|genişlet|revize|uyarla|çevir)\b/i;
+
+const RICH_CODE_INTENT_RE =
+  /\b(?:html|css|javascript|typescript|react|vue|canvas|svg|animation|animasyon|responsive|dashboard|game|oyun|arayüz|uygulama|fullstack|api|server|sqlite|database|tabl[eo]|rapor)\b/i;
+
+const FILE_REF_RE = /(?:@|['"]|\b)([\w./\\-]+\.[a-zA-Z0-9]{1,10})\b/g;
+
+export function nextCtxTier(currentCtx, maxCap) {
+  const cur = Number(currentCtx) || 4096;
+  const cap = Math.max(cur, Number(maxCap) || cur);
+  for (const tier of CTX_TIERS) {
+    if (tier > cur && tier <= cap) return tier;
+  }
+  return cap;
+}
+
+export function estimatePromptNumCtx({
+  modelName,
+  baseNumCtx = 4096,
+  currentNumCtx = 4096,
+  userInput = "",
+  messagesChars = 0,
+  workdir = null,
+  workspaceStats = { files: 0, totalBytes: 0 },
+  trackedFiles = [],
+  reserveRatio = 0.35,
+} = {}) {
+  if (CLOUD_RE.test(String(modelName || ""))) {
+    return baseNumCtx;
+  }
+
+  const promptText = String(userInput || "");
+  const isEdit = EDIT_INTENT_RE.test(promptText);
+  const isRichCode = RICH_CODE_INTENT_RE.test(promptText) || promptText.length > 320;
+
+  const candidateFiles = new Set();
+  if (Array.isArray(trackedFiles)) {
+    for (const f of trackedFiles) {
+      if (f) candidateFiles.add(String(f));
+    }
+  }
+  for (const m of promptText.matchAll(FILE_REF_RE)) {
+    if (m[1]) candidateFiles.add(m[1]);
+  }
+
+  let referencedBytes = 0;
+  let existingTargetCount = 0;
+  if (workdir && candidateFiles.size > 0) {
+    const rootResolved = path.resolve(workdir);
+    for (const rel of candidateFiles) {
+      try {
+        const resolved = path.resolve(workdir, rel);
+        if (resolved !== rootResolved && !resolved.startsWith(rootResolved + path.sep)) continue;
+        const st = fs.statSync(resolved);
+        if (st.isFile()) {
+          existingTargetCount += 1;
+          referencedBytes += Math.min(st.size, 40000);
+        }
+      } catch {
+        // ignore missing or unreadable files
+      }
+    }
+  }
+
+  let expectedExtraChars = 1800;
+  if (isEdit || existingTargetCount > 0) {
+    const editFootprint =
+      referencedBytes > 0
+        ? Math.max(7000, Math.round(referencedBytes * 2.4))
+        : Math.max(7000, Math.min(20000, workspaceStats.totalBytes || 0));
+    expectedExtraChars = Math.max(expectedExtraChars, Math.min(48000, editFootprint));
+  }
+  if (isRichCode) {
+    expectedExtraChars = Math.max(expectedExtraChars, 10000);
+  }
+  if (candidateFiles.size >= 2) {
+    expectedExtraChars += Math.min(16000, candidateFiles.size * 3500);
+  }
+
+  return resolveDynamicNumCtx({
+    modelName,
+    baseNumCtx: Math.max(baseNumCtx, currentNumCtx || 0),
+    workspaceStats,
+    messagesChars: Math.max(0, messagesChars) + expectedExtraChars,
+    reserveRatio,
+  });
+}
+
 export function resolveDynamicNumCtx({
   modelName,
   baseNumCtx = 4096,

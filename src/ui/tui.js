@@ -64,6 +64,7 @@ export function formatSidebarRows(state = {}, sidebarWidth = 30, totalRows = 22)
     ansi.boldWhite("Durum"),
     `${ansi.green("•")} ${ansi.white(modelShort || "model")}`,
     `${ansi.green("•")} ${ansi.gray(`Mod: ${state.modeLabel || "Standart"}`)}`,
+    `${ansi.green("•")} ${ansi.gray(`Plan: ${state.planMode === false ? "Kapalı" : "Açık"}`)}`,
     `${ansi.green("•")} ${ansi.gray(`Öz-denetim: ${state.selfReview ? "Açık" : "Kapalı"}`)}`,
     `${ansi.green("•")} ${ansi.gray(`Rollover: ${state.autoRollover ? "Açık" : "Kapalı"}`)}`,
   ];

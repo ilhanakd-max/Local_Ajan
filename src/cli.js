@@ -46,6 +46,7 @@ Seçenekler:
   -y, --auto-confirm     Dosya yazma/düzenleme ve shell komutlarını otomatik onayla (varsayılan: açık; kapatmak için --no-auto-confirm)
       --ponytail         Minimalist kodlama modu (sıfır aşırı mühendislik)
       --nothink          Düşünme (<think>) modunu kapat (/no_think)
+      --no-plan-mode     Hafif planlama modunu kapat (varsayılan: açık)
       --no-auto-rollover Bağlam dolduğunda otomatik checkpoint & sıfırlamayı kapat (varsayılan: açık)
       --no-self-review   Kod yazma sonrası otomatik öz-denetimi kapat (varsayılan: açık)
       --session <ad>     Kayıtlı oturumu yükle
@@ -67,6 +68,7 @@ REPL Komutları:
   /load <ad>             Oturumu yükle
   /sessions              Kayıtlı oturumları listele
   /ponytail              Ponytail (minimalist) modunu aç/kapat
+  /plan [on|off]         Hafif planlama modunu aç/kapat
   /nothink               Düşünme (<think>) modunu aç/kapat
   /autorollover [on|off] Bağlam dolduğunda otomatik sıfırlama & devam etmeyi aç/kapat
   /selfreview [on|off]   Kod yazma sonrası otomatik öz-denetimi aç/kapat
@@ -102,6 +104,15 @@ export function buildModelChoices(config, ollamaModels, currentModel) {
   if (!isEmbeddingOnlyModel(currentModel)) pushItem(currentModel, "Aktif");
 
   return items;
+}
+
+function persistModeSetting(config, key, value) {
+  if (config) config[key] = value;
+  try {
+    saveConfigValue(key, value);
+  } catch {
+    // ignore config write errors
+  }
 }
 
 export async function ensureProviderApiKey(
@@ -331,11 +342,26 @@ async function handleSlashCommand(line, agent, config, pauseReadline) {
   }
   if (cmd === "/ponytail") {
     agent.setPonytailMode(!agent.ponytailMode);
+    persistModeSetting(config, "ponytail_mode", agent.ponytailMode);
     console.log(ansi.green(`✓ Ponytail modu: ${agent.ponytailMode ? "Açık" : "Kapalı"}`));
+    return "HANDLED";
+  }
+  if (cmd === "/plan") {
+    const sub = arg.toLowerCase();
+    if (sub === "on" || sub === "aç" || sub === "ac") {
+      agent.setPlanMode(true);
+    } else if (sub === "off" || sub === "kapat") {
+      agent.setPlanMode(false);
+    } else {
+      agent.setPlanMode(!agent.planMode);
+    }
+    persistModeSetting(config, "plan_mode", agent.planMode);
+    console.log(ansi.green(`✓ Ön planlama (Plan modu): ${agent.planMode ? "Açık" : "Kapalı"}`));
     return "HANDLED";
   }
   if (cmd === "/nothink") {
     agent.setNothinkMode(!agent.nothinkMode);
+    persistModeSetting(config, "nothink_mode", agent.nothinkMode);
     console.log(ansi.green(`✓ Nothink modu: ${agent.nothinkMode ? "Açık (düşünme kapalı)" : "Kapalı"}`));
     return "HANDLED";
   }
@@ -351,6 +377,7 @@ async function handleSlashCommand(line, agent, config, pauseReadline) {
     } else {
       agent.setAutoRollover(!agent.autoRollover);
     }
+    persistModeSetting(config, "auto_rollover", agent.autoRollover);
     console.log(ansi.green(`✓ Auto-Rollover: ${agent.autoRollover ? "Açık" : "Kapalı"}`));
     return "HANDLED";
   }
@@ -363,6 +390,7 @@ async function handleSlashCommand(line, agent, config, pauseReadline) {
     } else {
       agent.setSelfReview(!agent.selfReview);
     }
+    persistModeSetting(config, "self_review", agent.selfReview);
     console.log(ansi.green(`✓ Öz-denetim (Self-Review): ${agent.selfReview ? "Açık" : "Kapalı"}`));
     return "HANDLED";
   }
@@ -592,25 +620,46 @@ async function openCommandPalette(agent, config, pauseReadline, { maxWidth = 76 
       value: "__PONYTAIL__",
       label: "Mod Değiştir: Build / Ponytail standart",
       getLabel: () => `Mod: Build / Ponytail ${badge(agent.ponytailMode, "Ponytail", "Standart")}`,
-      onToggle: () => agent.setPonytailMode(!agent.ponytailMode),
+      onToggle: () => {
+        agent.setPonytailMode(!agent.ponytailMode);
+        persistModeSetting(config, "ponytail_mode", agent.ponytailMode);
+      },
+    },
+    {
+      value: "__PLAN__",
+      label: "Ön Planlama (Plan Modu) plan",
+      getLabel: () => `Ön Planlama (Plan) ${badge(agent.planMode)}`,
+      onToggle: () => {
+        agent.setPlanMode(!agent.planMode);
+        persistModeSetting(config, "plan_mode", agent.planMode);
+      },
     },
     {
       value: "__SELFREVIEW__",
       label: "Öz-Denetim (Self-Review)",
       getLabel: () => `Öz-Denetim (Self-Review) ${badge(agent.selfReview)}`,
-      onToggle: () => agent.setSelfReview(!agent.selfReview),
+      onToggle: () => {
+        agent.setSelfReview(!agent.selfReview);
+        persistModeSetting(config, "self_review", agent.selfReview);
+      },
     },
     {
       value: "__NOTHINK__",
       label: "Düşünme (<think>) nothink",
       getLabel: () => `Düşünme (<think>) ${badge(!agent.nothinkMode)}`,
-      onToggle: () => agent.setNothinkMode(!agent.nothinkMode),
+      onToggle: () => {
+        agent.setNothinkMode(!agent.nothinkMode);
+        persistModeSetting(config, "nothink_mode", agent.nothinkMode);
+      },
     },
     {
       value: "__ROLLOVER__",
       label: "Otomatik Bağlam Yenileme rollover",
       getLabel: () => `Otomatik Bağlam Yenileme ${badge(agent.autoRollover)}`,
-      onToggle: () => agent.setAutoRollover(!agent.autoRollover),
+      onToggle: () => {
+        agent.setAutoRollover(!agent.autoRollover);
+        persistModeSetting(config, "auto_rollover", agent.autoRollover);
+      },
     },
     { value: "__CLEAR__", label: "Yeni Oturum (/clear)" },
     { value: "__UNDO__", label: "Geri Al (/undo)" },
@@ -633,21 +682,31 @@ async function openCommandPalette(agent, config, pauseReadline, { maxWidth = 76 
   }
   if (picked === "__PONYTAIL__") {
     agent.setPonytailMode(!agent.ponytailMode);
+    persistModeSetting(config, "ponytail_mode", agent.ponytailMode);
     console.log(ansi.green(`✓ Ponytail modu: ${agent.ponytailMode ? "Açık" : "Kapalı"}`));
+    return "HANDLED";
+  }
+  if (picked === "__PLAN__") {
+    agent.setPlanMode(!agent.planMode);
+    persistModeSetting(config, "plan_mode", agent.planMode);
+    console.log(ansi.green(`✓ Ön planlama (Plan modu): ${agent.planMode ? "Açık" : "Kapalı"}`));
     return "HANDLED";
   }
   if (picked === "__SELFREVIEW__") {
     agent.setSelfReview(!agent.selfReview);
+    persistModeSetting(config, "self_review", agent.selfReview);
     console.log(ansi.green(`✓ Öz-denetim: ${agent.selfReview ? "Açık" : "Kapalı"}`));
     return "HANDLED";
   }
   if (picked === "__NOTHINK__") {
     agent.setNothinkMode(!agent.nothinkMode);
+    persistModeSetting(config, "nothink_mode", agent.nothinkMode);
     console.log(ansi.green(`✓ Düşünme (<think>): ${agent.nothinkMode ? "Kapalı" : "Açık"}`));
     return "HANDLED";
   }
   if (picked === "__ROLLOVER__") {
     agent.setAutoRollover(!agent.autoRollover);
+    persistModeSetting(config, "auto_rollover", agent.autoRollover);
     console.log(ansi.green(`✓ Otomatik bağlam yenileme: ${agent.autoRollover ? "Açık" : "Kapalı"}`));
     return "HANDLED";
   }
@@ -712,8 +771,9 @@ export async function main(argv = process.argv.slice(2)) {
       workdir: { type: "string" },
       prompt: { type: "string", short: "p" },
       "auto-confirm": { type: "boolean", short: "y", default: true },
-      ponytail: { type: "boolean", default: false },
-      nothink: { type: "boolean", default: false },
+      ponytail: { type: "boolean" },
+      nothink: { type: "boolean" },
+      "plan-mode": { type: "boolean" },
       "auto-rollover": { type: "boolean" },
       "self-review": { type: "boolean" },
       session: { type: "string" },
@@ -774,8 +834,9 @@ export async function main(argv = process.argv.slice(2)) {
     maxSteps: config.max_steps,
     config,
     workerModel,
-    ponytailMode: values.ponytail,
-    nothinkMode: values.nothink,
+    ponytailMode: values.ponytail ?? config.ponytail_mode,
+    nothinkMode: values.nothink ?? config.nothink_mode,
+    planMode: values["plan-mode"] ?? config.plan_mode,
     autoRollover: values["auto-rollover"] ?? config.auto_rollover,
     selfReview: values["self-review"] ?? config.self_review,
     visualVerify: config.visual_verify,
@@ -844,6 +905,7 @@ export async function main(argv = process.argv.slice(2)) {
     maxCtx: agent.activeNumCtx || 4096,
     modelName: agent.modelName,
     modeLabel: agent.ponytailMode ? "Ponytail" : "Standart",
+    planMode: agent.planMode,
     selfReview: agent.selfReview,
     autoRollover: agent.autoRollover,
     workerModel: agent.workerModel,
@@ -864,6 +926,10 @@ export async function main(argv = process.argv.slice(2)) {
       if (!tui.chatMode) return;
       const cfg = buildPanelConfig(agent, { isHome: false, tui });
       tui.updateLiveStatus({ active, bar, label, info, rightText: cfg.hintRight });
+      if (info && info.includes("Bağlam penceresi")) {
+        tui.renderHeaderBar(buildHeaderOpts());
+        tui.renderSidebar(buildSidebarOpts());
+      }
     };
     process.once("SIGINT", leaveAltScreen);
     process.once("SIGTERM", leaveAltScreen);
@@ -908,11 +974,13 @@ export async function main(argv = process.argv.slice(2)) {
           if (isInteractiveTTY) output.write("\x1b[r");
         } else if (tui.chatMode) {
           tui.reapplyScrollRegion();
+          tui.renderSidebar(buildSidebarOpts());
         }
         continue;
       }
       if (resInput.type === "shift_tab") {
         agent.setPonytailMode(!agent.ponytailMode);
+        persistModeSetting(config, "ponytail_mode", agent.ponytailMode);
         if (!isHomeScreen) {
           if (tui.chatMode) tui.focusScrollArea();
           console.log(ansi.green(`✓ Ponytail modu: ${agent.ponytailMode ? "Açık" : "Kapalı"}`));

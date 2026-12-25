@@ -8,6 +8,16 @@ PONYTAIL MODE ACTIVE (Minimalism & Zero Over-Engineering):
 3. Reuse built-in Node.js APIs and existing helpers before adding dependencies.
 `;
 
+const PLAN_DIRECTIVE = `
+PLANNING MODE ACTIVE (Lightweight, Zero Extra Turns):
+- For multi-step or non-trivial tasks, start your first response with a brief 2-5 bullet plan ("Plan:") in the user's language, then IMMEDIATELY invoke your first tool in the same response.
+- Never stop after writing the plan without calling a tool. Skip the plan for trivial single-step requests.
+`;
+
+const TINY_PLAN_DIRECTIVE = `
+PLANNING: For multi-step tasks, write a short 2-4 bullet "Plan:" first, then IMMEDIATELY call your first tool in the same response.
+`;
+
 // Tiny prompt'ta her zaman bulunan çekirdek araçlar. Diğerleri isteğe göre eklenir
 // (kayıtlı tüm araçlar yine de çalışır; yalnızca prompt'ta listelenmezler).
 export const CORE_TOOLS = ["read_file", "write_file", "edit_file", "list_dir", "glob", "grep", "run_shell"];
@@ -32,7 +42,7 @@ function tinySignature(t) {
   return Object.keys(props).map((k) => (req.has(k) ? k : `${k}?`)).join(", ");
 }
 
-function getTinyPrompt({ extraTools = [], nothinkBlock = "", ponytailBlock = "" }) {
+function getTinyPrompt({ extraTools = [], nothinkBlock = "", ponytailBlock = "", planBlock = "" }) {
   const want = new Set([...CORE_TOOLS, ...extraTools]);
   const lines = registry
     .getToolsSchema()
@@ -70,6 +80,7 @@ function getTinyPrompt({ extraTools = [], nothinkBlock = "", ponytailBlock = "" 
     "(you get the file) then:",
     '<tool_call>{"name": "edit_file", "arguments": {"path": "style.css", "old_str": "h1 { color: black; }", "new_str": "h1 { color: red; }"}}</tool_call>',
     "Done: h1 is red now.",
+    ...(planBlock ? [planBlock] : []),
     ...(ponytailBlock ? [ponytailBlock] : []),
     ...(nothinkBlock ? [nothinkBlock] : []),
   ].join("\n");
@@ -81,6 +92,7 @@ export function getSystemPrompt({
   workerModel = null,
   ponytailMode = false,
   nothinkMode = false,
+  planMode = false,
   tiny = false,
   extraTools = [],
 } = {}) {
@@ -94,6 +106,7 @@ export function getSystemPrompt({
 
   const claimMemory = promptLevel !== "minimal" ? formatClaimMemoryForPrompt() : "";
   const ponytailBlock = ponytailMode ? PONYTAIL_DIRECTIVE : "";
+  const planBlock = planMode ? (tiny && !orchestratorMode ? TINY_PLAN_DIRECTIVE : PLAN_DIRECTIVE) : "";
   const nothinkBlock = nothinkMode
     ? "\n/no_think\nNOTHINK MODE ACTIVE: Do NOT output <think> reasoning blocks. Respond directly and concisely."
     : "";
@@ -102,7 +115,7 @@ export function getSystemPrompt({
     : "";
 
   if (tiny && !orchestratorMode) {
-    return getTinyPrompt({ extraTools, nothinkBlock, ponytailBlock });
+    return getTinyPrompt({ extraTools, nothinkBlock, ponytailBlock, planBlock });
   }
 
   if (promptLevel === "minimal") {
@@ -126,6 +139,7 @@ export function getSystemPrompt({
       "<tool_call>",
       '{"name": "tool_name", "arguments": {"arg1": "value"}}',
       "</tool_call>",
+      planBlock,
       ponytailBlock,
       nothinkBlock,
     ]
@@ -155,7 +169,9 @@ export function getSystemPrompt({
     "<tool_call>",
     '{"name": "tool_name", "arguments": {"arg1": "value"}}',
     "</tool_call>",
+    planBlock,
     ponytailBlock,
+    nothinkBlock,
   ]
     .filter(Boolean)
     .join("\n");

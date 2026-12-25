@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  estimatePromptNumCtx,
   getMaxAutoCtxForModel,
   getProfileForModel,
+  nextCtxTier,
   resolveDynamicNumCtx,
   scanWorkspaceSize,
 } from "../llm/modelProfiles.js";
@@ -47,7 +49,7 @@ const MALFORMED_TAG_RE = /<tool_call|<\|tool_call_start\|>|<function[=\s]/i;
 const FILE_WRITE_VERB_RE =
   /\b(create|make|build|write|generate|save|produce|implement|add|update|edit|modify|fix|refactor|change|oluştur|yaz|kaydet|hazırla|ekle|güncelle|düzelt|değiştir)\b/i;
 const FILE_WRITE_OBJECT_RE =
-  /\.(?:html?|css|js|py|txt|json|toml|ya?ml|md|sh|ts|tsx|jsx|go|rs|java|cpp|c|h|sql)\b|\b(dosya|file|sayfa|page|uygulama|app|program|script|component|bileşen)\b/i;
+  /\.(?:html?|css|js|py|txt|json|toml|ya?ml|md|sh|ts|tsx|jsx|go|rs|java|cpp|c|h|sql)\b|\b(dosya|file|sayfa|page|website|site|uygulama|app|program|script|component|bileşen)\b/i;
 
 function wantsFileWrite(text) {
   const s = String(text || "");
@@ -227,6 +229,7 @@ export class AgentLoop {
     workerModel = null,
     ponytailMode = false,
     nothinkMode = false,
+    planMode = null,
     streamFn = null,
     quiet = false,
     constrainedRecovery = null,
@@ -248,6 +251,7 @@ export class AgentLoop {
     this.workerModel = workerModel;
     this.ponytailMode = ponytailMode;
     this.nothinkMode = Boolean(nothinkMode);
+    this.planMode = planMode !== null ? Boolean(planMode) : (config.plan_mode ?? true);
     this.streamFn = streamFn;
     this.quiet = quiet;
     this._constrainedOpt = constrainedRecovery; // null = otomatik (profil + gerçek Ollama)
@@ -287,6 +291,7 @@ export class AgentLoop {
       workerModel: this.workerModel,
       ponytailMode: this.ponytailMode,
       nothinkMode: this.nothinkMode,
+      planMode: this.planMode,
       tiny: Boolean(this.profile.tiny),
       extraTools: this.profile.tiny ? pickExtraTools(this._extraToolsHint) : [],
     });
@@ -407,6 +412,11 @@ export class AgentLoop {
 
   setNothinkMode(enabled) {
     this.nothinkMode = Boolean(enabled);
+    this.refreshPrompt();
+  }
+
+  setPlanMode(enabled) {
+    this.planMode = Boolean(enabled);
     this.refreshPrompt();
   }
 
@@ -606,10 +616,33 @@ export class AgentLoop {
       }
     };
 
+    const initialWorkLog = this.workLog.formatForPrompt(12);
+    const initialMsgs = this.history.getMessages();
+    const initialChars =
+      initialMsgs.reduce((acc, m) => acc + (m.content?.length || 0), 0) + initialWorkLog.length;
+    const prePlannedCtx = estimatePromptNumCtx({
+      modelName: this.modelName,
+      baseNumCtx: this.profile.num_ctx,
+      currentNumCtx: this.activeNumCtx,
+      userInput,
+      messagesChars: initialChars,
+      workdir: this.workdir,
+      workspaceStats: this.workspaceStats,
+      trackedFiles: [...this.sessionModifiedFiles],
+    });
+    if (prePlannedCtx > this.activeNumCtx) {
+      emitInfo(
+        `Bağlam penceresi istem/dosya içeriğine göre önceden ayarlandı: ${this.activeNumCtx} → ${prePlannedCtx} token`,
+        ansi.dim(`  ⚡ Bağlam penceresi istem/dosya içeriğine göre önceden ayarlandı: ${this.activeNumCtx} → ${prePlannedCtx} token`)
+      );
+      this.activeNumCtx = prePlannedCtx;
+    }
+
     for (let step = 0; step < maxTotalSteps && stepsSinceRollover < this.maxSteps; step++, stepsSinceRollover++) {
       const workLogSummary = this.workLog.formatForPrompt(12);
       const msgs = this.history.getMessages();
       const messagesChars = msgs.reduce((acc, m) => acc + (m.content?.length || 0), 0) + workLogSummary.length;
+      const cap = ctxCapOverride || Math.max(this.profile.num_ctx, getMaxAutoCtxForModel(this.modelName));
       const rawNextCtx = resolveDynamicNumCtx({
         modelName: this.modelName,
         baseNumCtx: this.profile.num_ctx,
@@ -617,15 +650,18 @@ export class AgentLoop {
         messagesChars,
       });
       let nextCtx = ctxCapOverride ? Math.min(rawNextCtx, ctxCapOverride) : rawNextCtx;
-      if (nextCtx > this.activeNumCtx && step > 0) {
-        // Mid-turn growth: jump once to a large tier instead of reloading tier by tier.
-        const cap = ctxCapOverride || Math.max(this.profile.num_ctx, getMaxAutoCtxForModel(this.modelName));
-        nextCtx = Math.min(cap, Math.max(nextCtx, 16384));
+      const estUsedTokens = Math.ceil(messagesChars / 3.5);
+      if (
+        step > 0 &&
+        this.activeNumCtx < cap &&
+        (nextCtx > this.activeNumCtx || (this.rolloverThreshold >= 0.7 && estUsedTokens >= this.activeNumCtx * 0.72))
+      ) {
+        nextCtx = Math.max(nextCtx, nextCtxTier(this.activeNumCtx, cap));
       }
       if (nextCtx > this.activeNumCtx) {
         emitInfo(
-          `Bağlam penceresi otomatik artırıldı: ${this.activeNumCtx} → ${nextCtx} token`,
-          ansi.dim(`  ⚡ Bağlam penceresi otomatik artırıldı: ${this.activeNumCtx} → ${nextCtx} token`)
+          `Bağlam penceresi ihtiyaca göre artırıldı: ${this.activeNumCtx} → ${nextCtx} token`,
+          ansi.dim(`  ⚡ Bağlam penceresi ihtiyaca göre artırıldı: ${this.activeNumCtx} → ${nextCtx} token`)
         );
         this.activeNumCtx = nextCtx;
       }
@@ -1119,6 +1155,25 @@ export class AgentLoop {
             "dosya";
           this.history.addUser(
             `HENÜZ HİÇBİR DEĞİŞİKLİK UYGULAMADIN ('${targetFile}' güncellenmedi). Sohbete metin yazıp durma! Şimdi ya 'edit_file' ile ilgili satırı değiştir: <tool_call>{"name": "edit_file", "arguments": {"path": "${targetFile}", "old_str": "...", "new_str": "..."}}</tool_call> ya da 'write_file' ile '${targetFile}' dosyasının güncellenmiş TAM içeriğini yaz.`
+          );
+          continue;
+        }
+        const stoppedAfterPlan =
+          !hasWrittenFile &&
+          emptyWriteNudgeCount < 2 &&
+          wantsFileWrite(effectiveIntent) &&
+          /(?:^|\n)\s*(?:#{1,4}\s*)?(?:plan\b|step\s*1\b|adım\s*1\b|1\.\s)|(?:i will (?:now )?(?:proceed|generate|create|write|build|start)|şimdi .*(?:oluşturacağım|yazacağım|başlıyorum|geçiyorum))/i.test(
+            cleaned
+          );
+        if (stoppedAfterPlan) {
+          emptyWriteNudgeCount++;
+          const targetFile = extractRequestedFilenames(effectiveIntent)[0] || "index.html";
+          emitInfo(
+            "Plan sonrası araç çağrısı gelmedi, uygulamaya geçmesi isteniyor...",
+            ansi.dim("  ↻ Plan sonrası araç çağrısı gelmedi, uygulamaya geçmesi isteniyor...")
+          );
+          this.history.addUser(
+            `Planı yazdın ama henüz hiçbir araç çağırmadın. Açıklamayı bırak ve hemen şimdi 'write_file' (veya mevcut dosya için 'edit_file') aracını <tool_call> bloğu içinde çağırarak '${targetFile}' dosyasını oluştur: <tool_call>{"name": "write_file", "arguments": {"path": "${targetFile}", "content": "..."}}</tool_call>`
           );
           continue;
         }
