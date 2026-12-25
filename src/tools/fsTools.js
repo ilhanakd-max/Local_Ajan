@@ -203,11 +203,17 @@ export class WriteFileTool {
     const bypassMsg = checkShellDeleteBypass(safePath);
     if (bypassMsg) return bypassMsg;
 
-    if (fs.existsSync(safePath)) {
-      return (
-        `Error: File '${targetPath}' already exists. ` +
-        "Do not overwrite existing files with 'write_file'; use 'edit_file(path, old_str, new_str)' instead."
-      );
+    if (fs.existsSync(safePath) && fs.statSync(safePath).isFile()) {
+      const existing = fs.readFileSync(safePath, "utf8");
+      const newText = String(content ?? "");
+      const hasLazyPlaceholder = /(?:\/\/|\/\*|#|<!--)\s*\.\.\.\s*(?:existing|rest|unchanged|mevcut|kalan)/i.test(newText);
+      const isTinyStub = existing.length > 400 && newText.trim().length < Math.floor(existing.length * 0.35);
+      if (hasLazyPlaceholder || isTinyStub) {
+        return (
+          `Error: File '${targetPath}' already exists and new content looks truncated (${newText.length} vs ${existing.length} chars). ` +
+          "Do not overwrite with partial placeholders; either pass the COMPLETE updated file to 'write_file' or use 'edit_file(path, old_str, new_str)' for targeted changes."
+        );
+      }
     }
 
     try {

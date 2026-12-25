@@ -17,7 +17,7 @@ export const ARG_ALIASES = {
   path: ["file_path", "filepath", "filename", "file_name", "file", "dir", "directory", "folder", "dir_path", "name"],
   content: ["text", "code", "contents", "data", "body", "file_content", "file_contents", "source"],
   old_str: ["old", "old_string", "old_text", "search", "find", "original", "target", "before"],
-  new_str: ["new", "new_string", "new_text", "replace", "replacement", "replace_with", "after"],
+  new_str: ["new", "new_string", "new_text", "replace", "replacement", "replace_with", "after", "content", "code", "text", "updated"],
   command: ["cmd", "shell_command", "bash", "script", "commands"],
   pattern: ["query", "regex", "glob_pattern", "search", "text", "keyword"],
   task: ["description", "instruction", "prompt", "goal", "request"],

@@ -580,6 +580,8 @@ export class AgentLoop {
     let parseFailCount = 0;
     let emptyWriteNudgeCount = 0;
     let hasWrittenFile = false;
+    let attemptedWriteOrEdit = false;
+    const readFilesInTurn = [];
     let lastWrittenPath = null;
     let selfReviewDone = false;
     let ranMkdir = false;
@@ -1093,6 +1095,33 @@ export class AgentLoop {
           );
           continue;
         }
+        const effectiveIntent = /^(?:continue|devam(?:\s+et)?|sürdür|bitir|tamamla)$/i.test(textInput)
+          ? this.history
+              .getMessages()
+              .filter((m) => m.role === "user" && !String(m.content || "").startsWith("Tool Result"))
+              .map((m) => String(m.content || ""))
+              .join("\n")
+          : textInput;
+        const wantsModification =
+          /\b(?:update|edit|change|modify|fix|make|set|add|replace|color|style|refactor|güncelle|değiştir|düzenle|düzelt|yap|ekle|çevir|renk|yeşil|kırmızı|mavi|neon)\b/i.test(
+            effectiveIntent
+          );
+        if (
+          !hasWrittenFile &&
+          emptyWriteNudgeCount < 2 &&
+          wantsModification &&
+          (attemptedWriteOrEdit || readFilesInTurn.length > 0)
+        ) {
+          emptyWriteNudgeCount++;
+          const targetFile =
+            readFilesInTurn[readFilesInTurn.length - 1] ||
+            extractRequestedFilenames(effectiveIntent)[0] ||
+            "dosya";
+          this.history.addUser(
+            `HENÜZ HİÇBİR DEĞİŞİKLİK UYGULAMADIN ('${targetFile}' güncellenmedi). Sohbete metin yazıp durma! Şimdi ya 'edit_file' ile ilgili satırı değiştir: <tool_call>{"name": "edit_file", "arguments": {"path": "${targetFile}", "old_str": "...", "new_str": "..."}}</tool_call> ya da 'write_file' ile '${targetFile}' dosyasının güncellenmiş TAM içeriğini yaz.`
+          );
+          continue;
+        }
         if (
           this.selfReview &&
           !selfReviewDone &&
@@ -1141,6 +1170,9 @@ export class AgentLoop {
       parseFailCount = 0;
 
       for (const call of calls) {
+        if (call.name === "write_file" || call.name === "edit_file") {
+          attemptedWriteOrEdit = true;
+        }
         if (!this.quiet) {
           const target =
             call.args?.path ||
@@ -1239,6 +1271,8 @@ export class AgentLoop {
                 lastWrittenPath = call.args.path;
               }
             }
+          } else if (tool.name === "read_file" && call.args?.path && !/^(Error|Hata)/i.test(String(result ?? ""))) {
+            readFilesInTurn.push(call.args.path);
           } else if (tool.name === "run_shell" && /\bmkdir\b/i.test(String(call.args?.command || ""))) {
             ranMkdir = true;
           }

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { AgentLoop, loadProjectInstructions } from "../src/agent/loop.js";
+import { extractAllToolCalls } from "../src/agent/parser.js";
 import { exportHistoryToMarkdown } from "../src/cli.js";
 import { RunShellTool } from "../src/tools/shellTool.js";
 
@@ -178,6 +179,63 @@ test("AgentLoop nudges tiny model that gives up after read_file does not exist o
     const out = await agent.runTurn("Create a digital clock HTML file saved as saat.html");
     assert.equal(out, "saat.html oluşturuldu.");
     assert.equal(fs.readFileSync(path.join(dir, "saat.html"), "utf8"), "<h1>Clock</h1>");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("parser recovers malformed edit_file and converts content-only edit_file to write_file", () => {
+  const malformed = `<tool_call>{"name":"edit_file","arguments":{"path":"saat.html","old_str":"color: white;","new_str":"color: #39ff14;\n}</tool_call>`;
+  const calls1 = extractAllToolCalls(malformed);
+  assert.equal(calls1.length, 1);
+  assert.equal(calls1[0].name, "edit_file");
+  assert.equal(calls1[0].args.old_str, "color: white;");
+  assert.match(calls1[0].args.new_str, /#39ff14/);
+
+  const contentAlias = `<tool_call>{"name":"edit_file","arguments":{"path":"saat.html","old_str":"color: white;","content":"color: #39ff14;"}}</tool_call>`;
+  const calls2 = extractAllToolCalls(contentAlias);
+  assert.equal(calls2[0].name, "edit_file");
+  assert.equal(calls2[0].args.new_str, "color: #39ff14;");
+
+  const fullBody = "<!DOCTYPE html><html><body><div style=\"color:#39ff14\">12:00</div></body></html>";
+  const rewriteFallback = `<tool_call>{"name":"edit_file","arguments":{"path":"saat.html","content":${JSON.stringify(fullBody)}}}</tool_call>`;
+  const calls3 = extractAllToolCalls(rewriteFallback);
+  assert.equal(calls3[0].name, "write_file");
+  assert.equal(calls3[0].args.content, fullBody);
+});
+
+test("AgentLoop nudges small model that stops after read_file on a modify task", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "locai-edit-nudge-"));
+  const filePath = path.join(dir, "saat.html");
+  fs.writeFileSync(filePath, "<html><body><div style='color:#fff'>12:00</div></body></html>", "utf8");
+  let call = 0;
+  try {
+    const agent = new AgentLoop({
+      modelName: "qwen3.5:2b",
+      workdir: dir,
+      autoConfirm: true,
+      quiet: true,
+      selfReview: false,
+      streamFn: async function* () {
+        call += 1;
+        if (call === 1) {
+          yield '<tool_call>{"name":"read_file","arguments":{"path":"saat.html"}}</tool_call>';
+          return;
+        }
+        if (call === 2) {
+          yield "Rakamlar yeşil neon olacak şekilde saat.html dosyasını güncelle.";
+          return;
+        }
+        if (call === 3) {
+          yield '<tool_call>{"name":"edit_file","arguments":{"path":"saat.html","old_str":"color:#fff","new_str":"color:#39ff14"}}</tool_call>';
+          return;
+        }
+        yield "saat.html yeşil neon olarak güncellendi.";
+      },
+    });
+    const out = await agent.runTurn("Rakamlar yeşil neon olacak şekilde saat.html dosyasını güncelle.");
+    assert.equal(out, "saat.html yeşil neon olarak güncellendi.");
+    assert.match(fs.readFileSync(filePath, "utf8"), /#39ff14/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

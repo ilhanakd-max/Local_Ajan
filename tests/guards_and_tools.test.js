@@ -18,9 +18,10 @@ test("WriteFileTool blocks overwrite and protected dirs; EditFileTool works", ()
     const rf = new ReadFileTool(tmp);
 
     assert.match(wf.run({ path: "app.js", content: "const x = 1;\n" }), /Successfully wrote/);
-    assert.match(wf.run({ path: "app.js", content: "const x = 2;\n" }), /already exists.*edit_file/);
+    assert.match(wf.run({ path: "app.js", content: "const x = 2;\n" }), /Successfully wrote/);
+    assert.match(wf.run({ path: "app.js", content: "// ... existing code\nconst x = 3;\n" }), /already exists.*edit_file/);
     assert.match(wf.run({ path: ".git/config", content: "bad" }), /protected directory/);
-    assert.match(ef.run({ path: "app.js", old_str: "const x = 1;", new_str: "const x = 42;" }), /Successfully edited/);
+    assert.match(ef.run({ path: "app.js", old_str: "const x = 2;", new_str: "const x = 42;" }), /Successfully edited/);
     assert.match(rf.run({ path: "app.js" }), /const x = 42;/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

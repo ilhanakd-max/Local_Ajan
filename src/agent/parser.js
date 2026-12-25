@@ -25,11 +25,22 @@ function buildValidNames(extraValidNames = null) {
 // ve parametre adlarını onarır. Geçersizse null.
 function acceptResult(res, validNames) {
   if (!res) return null;
-  const name = resolveToolName(res.name, validNames);
+  let name = resolveToolName(res.name, validNames);
   if (!name) return null;
+  const rawArgs = res.args && typeof res.args === "object" && !Array.isArray(res.args) ? res.args : {};
+  if (name === "edit_file") {
+    const hasOld = ["old_str", "old", "old_string", "old_text", "search", "find", "original", "target", "before"].some(
+      (k) => rawArgs[k] !== undefined && rawArgs[k] !== null && String(rawArgs[k]) !== ""
+    );
+    const bodyVal = rawArgs.content ?? rawArgs.new_str ?? rawArgs.code ?? rawArgs.text;
+    const hasPath = ["path", "file_path", "filepath", "filename", "file_name", "file"].some((k) => rawArgs[k]);
+    if (!hasOld && hasPath && typeof bodyVal === "string" && bodyVal.length >= 40 && validNames.has("write_file")) {
+      name = "write_file";
+    }
+  }
   const tool = registry.get(name);
   const schema = tool ? { parameters: tool.parameters } : null;
-  return { ...res, name, args: schema ? repairArgs(res.args, schema) : res.args };
+  return { ...res, name, args: schema ? repairArgs(rawArgs, schema) : rawArgs };
 }
 
 function extractBalancedJson(text) {
@@ -90,17 +101,23 @@ function tryParseMalformedToolCall(text) {
   }
   if (text.includes("edit_file")) {
     const pathM = /["']path["']\s*:\s*["']([^"']+)["']/.exec(text);
-    const oldM = /["']old_str["']\s*:\s*["']/.exec(text);
-    const newM = /["']new_str["']\s*:\s*["']/.exec(text);
+    const oldM = /["'](?:old_str|old_string|search|target)["']\s*:\s*["']/.exec(text);
+    const newM = /["'](?:new_str|new_string|replacement|content)["']\s*:\s*["']/.exec(text);
     if (pathM && oldM && newM && newM.index > oldM.index) {
       const path = pathM[1].trim();
       const beforeNew = text.slice(oldM.index + oldM[0].length, newM.index);
-      const endOld = /["']\s*,\s*["']$/.exec(beforeNew);
+      const endOld = /["']\s*,\s*$/.exec(beforeNew);
       if (endOld) {
-        const old_str = beforeNew.slice(0, endOld.index);
+        let old_str = beforeNew.slice(0, endOld.index);
         const rest = text.slice(newM.index + newM[0].length);
         const endNew = /["']\s*\}[\s\}]*$/.exec(rest);
-        const new_str = endNew ? rest.slice(0, endNew.index) : rest.replace(/[\s"\}\]]*$/, "");
+        let new_str = endNew ? rest.slice(0, endNew.index) : rest.replace(/[\s"\}\]]*$/, "");
+        if (old_str.includes("\\n") && !old_str.includes("\n")) {
+          old_str = old_str.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\t/g, "\t");
+        }
+        if (new_str.includes("\\n") && !new_str.includes("\n")) {
+          new_str = new_str.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\t/g, "\t");
+        }
         return { name: "edit_file", args: { path, old_str, new_str } };
       }
     }
